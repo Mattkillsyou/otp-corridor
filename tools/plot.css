@@ -1,0 +1,22 @@
+/* the light plot sheet: 2400 px wide, black, Silkscreen headings, Space Grotesk body (projection5000) */
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; color: #C9C9C9; font-family: "Space Grotesk", Arial, sans-serif; }
+.sheet { width: 2400px; padding: 56px 64px 64px; }
+header { display: grid; grid-template-columns: 1fr auto; align-items: end; border-bottom: 1px solid #3A3A3A; padding-bottom: 20px; }
+.eyebrow { grid-column: 1; font-family: "Silkscreen", monospace; font-size: 26px; color: #E6E6E6; }
+h1 { grid-column: 1; margin: 4px 0 0; font-family: "Silkscreen", monospace; font-weight: 700; font-size: 64px; color: #FFFFFF; line-height: 1.1; }
+.date { grid-column: 2; grid-row: 1 / span 2; font-family: "Silkscreen", monospace; font-size: 22px; color: #7A7A7A; }
+.plot { margin-top: 24px; border: 1px solid #3A3A3A; background: #0D0D0D; }
+.plot svg { display: block; width: 100%; height: auto; }
+.plot text { font-family: "Silkscreen", monospace; fill: #C9C9C9; }
+.plot .big { fill: #FFFFFF; }
+.sectionbox { margin-top: 0; padding: 8px 24px; }
+.cols { display: grid; grid-template-columns: 0.95fr 1.05fr 1fr; gap: 48px; margin-top: 32px; align-items: start; }
+h2 { font-family: "Silkscreen", monospace; font-weight: 400; font-size: 24px; color: #FFFFFF; margin: 0 0 14px; }
+.cols > div > h2:not(:first-child) { margin-top: 28px; }
+table { width: 100%; border-collapse: collapse; font-size: 20px; }
+th { text-align: left; font-family: "Silkscreen", monospace; font-weight: 400; font-size: 13px; color: #7A7A7A; padding: 0 10px 8px 0; border-bottom: 1px solid #3A3A3A; }
+td { padding: 6px 10px 6px 0; border-bottom: 1px solid #3A3A3A; }
+td.v { color: #FFFFFF; font-variant-numeric: tabular-nums; white-space: nowrap; }
+ul { margin: 0; padding-left: 26px; font-size: 22px; line-height: 1.45; display: grid; gap: 10px; }
+li::marker { color: #7A7A7A; }

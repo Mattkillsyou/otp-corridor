@@ -1,0 +1,16 @@
+name = "otp-corridor"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+routes = [{ pattern = "otp-corridor.mattbrownthewebsite.com", custom_domain = true }]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+# the videos and the music go through the Worker for byte ranges (worker.js ranged)
+run_worker_first = ["/media/*", "/music/*"]
+
+# the brightness Matt locks in from the previz's tune link; LOCK_KEY is a Worker secret
+[[kv_namespaces]]
+binding = "LOOK"
+id = "d3d292c338ce43cc9d05f69c987abb49"

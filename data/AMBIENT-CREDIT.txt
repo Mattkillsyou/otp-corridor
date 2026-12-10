@@ -1,0 +1,3 @@
+data/ambient.mp3: "Frozen Star" Kevin MacLeod (incompetech.com), Creative Commons By Attribution 4.0
+(http://creativecommons.org/licenses/by/4.0/), from the invite site's levelled copy (D:\OpenThePortal\site\public\music\theme.mp3),
+mono 96 kb/s for the previz's speakers, 23 Nov 2026.
