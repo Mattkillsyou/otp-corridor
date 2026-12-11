@@ -413,8 +413,8 @@ try {
   await show.front(); // a hidden page pauses the idle (a muted video), and his lines start on its loop point
   await sleep(1000);
   const LINES = await show.run('AUDIO.lines'), byId = Object.fromEntries(LINES.map(([id, frames, end]) => [id, { frames, end }]));
-  check(LINES.length === 11 && LINES.every(([id]) => /^lure-/.test(id) || moList.some((m) => m.id === id)) && moList.every((m) => byId[m.id]),
-    `five calls and a lead-in for each moment (${LINES.map(([id]) => id)})`);
+  check(LINES.length === 12 && LINES.every(([id]) => /^lure-|^walk$/.test(id) || moList.some((m) => m.id === id)) && moList.every((m) => byId[m.id]) && byId.walk,
+    `six calls (WALK and five lures) and a lead-in for each moment (${LINES.map(([id]) => id)})`);
   await show.run(`window.__say = []; otp.say.addEventListener('playing', () => __say.push({ t: performance.now(), id: otp.line().ln?.id, idle: document.querySelector('#idle').currentTime }));
     otp.say.addEventListener('ended', () => __say.push({ t: performance.now(), end: true, idle: document.querySelector('#idle').currentTime })); true`);
   await setCfg({ calls: true, callEvery: 15 });
@@ -423,15 +423,23 @@ try {
   await sleep(700);
   const shownCall = await pan.run(`document.querySelector('#s-show').textContent`), gCall = await show.run('otp.gains.m'), [mu, du] = await show.run('[cfg.music, cfg.duck]');
   const why = c0 ? '' : JSON.stringify(await show.run(`({ pend: otp.line().pend?.id, vis: document.visibilityState, idle: document.querySelector('#idle').paused, calls: cfg.calls })`));
-  check(!!c0 && /^lure-/.test(c0.say) && await show.run(`document.querySelector('#say').classList.contains('on')`) && shownCall === 'CALLING', `CALLS: he calls in SHOW (${c0?.say}, ${shownCall}${why})`);
+  check(!!c0 && /^lure-|^walk$/.test(c0.say) && await show.run(`document.querySelector('#say').classList.contains('on')`) && shownCall === 'CALLING', `CALLS: he calls in SHOW (${c0?.say}, ${shownCall}${why})`);
   check(Math.abs(gCall - mu * du) < 0.03, `the music goes to MUSIC UNDER HIM under a call (${gCall.toFixed(2)}, ${(mu * du).toFixed(2)} wanted)`);
   const p0 = await show.run('__say[0] ?? null');
   check(p0 && p0.idle < 0.2, `a call starts as the idle comes round to its first drawing (the idle at ${p0?.idle.toFixed(2)} s)`);
-  await setCfg({ calls: false });
+  await setCfg({ calls: false, callEvery: 2 }); // the next call comes soon after this one ends
   for (let i = 0; i < 60 && !(await show.run('__say.some((x) => x.end)')); i++) await sleep(250);
   const e0 = await show.run('__say.find((x) => x.end) ?? null'), handBack = (byId[c0?.say]?.frames % 96) / 24;
   check(e0 && Math.abs(e0.idle - handBack) < 0.1 && !(await show.run(`document.querySelector('#say').classList.contains('on')`)),
     `the idle carries on from the drawing the call ends on (${e0?.idle.toFixed(2)} s, ${handBack.toFixed(2)} wanted)`);
+  // every other call is WALK ("walk through me", as the mat may not be set up), a lure between
+  await setCfg({ calls: true, callEvery: 2 });
+  let c1 = null;
+  for (let i = 0; i < 120 && !c1; i++) { await sleep(250); const s = await state(); if (s.say) c1 = s; }
+  await setCfg({ calls: false, callEvery: 45 });
+  check(!!c1 && [c0?.say, c1.say].filter((id) => id === 'walk').length === 1 && [c0?.say, c1.say].some((id) => /^lure-/.test(id)),
+    `WALK and a lure by turns (${c0?.say}, then ${c1?.say})`);
+  for (let i = 0; i < 60 && (await show.run('!!otp.line().ln')); i++) await sleep(250);
   await setCfg({ leadIns: true });
   await show.run(MARK);
   await show.run('__say.length = 0; true');

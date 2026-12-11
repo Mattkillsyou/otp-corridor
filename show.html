@@ -725,8 +725,8 @@ function projector() {
 
   // ---------------------------------------------------------------- his lines
   // Matt, 10 Dec: "they need to be walking towards timecrow while hearing him talk in a funny wa ylike "come closer" etc",
-  // "before the effect, tc should talk, not during", "the sfx can go over his voice". In SHOW he calls (lure-1 to
-  // lure-5) now and then (CALLS, CALL EVERY seconds give or take 40 percent, never within 15 s of AUTO's next moment),
+  // "before the effect, tc should talk, not during", "the sfx can go over his voice". In SHOW he calls (WALK, then one
+  // of lure-1 to lure-5, by turns) now and then (CALLS, CALL EVERY seconds give or take 40 percent, never within 15 s of AUTO's next moment),
   // and before each moment he says its lead-in (LEAD-INS), the effect starting 0.25 s before his last word ends. A line
   // starts as the idle loop comes round to its first drawing, where each clip starts, and the idle carries on from the
   // drawing the clip ends on; AUTO's lead-in waits for a loop point that lands its effect in the dark after the pulse
@@ -763,9 +763,13 @@ function projector() {
     nextCall = Math.max(nextCall, now() + (ln.moment ? 20 : cfg.callEvery * (0.6 + 0.8 * Math.random())));
     ln = null;
   });
+  // Matt, 11 Dec: "we might not have time to set up the trigger, so he should say something like "walk through me to
+  // get to the party" or a funnier version": every other call is that one (WALK), a lure between
+  const WALK = 'walk';
   function call() {
-    const ids = Object.keys(LINE).filter((id) => !MO[id] && clips[id]), fresh = ids.filter((id) => id !== lastCall);
-    if (ids.length) plan((fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))], 'call');
+    const lures = Object.keys(LINE).filter((id) => !MO[id] && id !== WALK && clips[id]), fresh = lures.filter((id) => id !== lastCall);
+    const id = clips[WALK] && lastCall !== WALK ? WALK : (fresh.length ? fresh : lures)[Math.floor(Math.random() * (fresh.length || lures.length))];
+    if (id) plan(id, 'call');
     else nextCall = Infinity;
   }
   // each beat: a waiting line starts on the idle's loop point; a lead-in fires its moment on cue
