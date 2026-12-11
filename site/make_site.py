@@ -8,7 +8,9 @@
 # It is also written to previz.html, the claude.ai copy. Each site page is wrapped in a full document (the artifact
 # gets its document from claude.ai). Run data/inject.py first so face.html carries Timecrow's clips. The clips are
 # served from public/media as hard links to data/, so each stays one copy on disk.
+import json
 import os
+import shutil
 from datetime import datetime
 import re
 from pathlib import Path
@@ -59,6 +61,28 @@ for clip in ('welcome-idle.mp4', 'welcome-take.mp4', 'walkthrough.mp4', 'walkthr
         os.link(src / 'data' / clip, pub / 'media' / clip)
     else:
         print('missing', clip)
+# the tunnel show's backing tracks and sound effects, made by tools/audio_prep.py with data/audio.json (which the show
+# carries inline), linked like the clips. The effects sit under the build stamp: a page carries its own onsets, so a
+# service worker from an older build must never answer it with an older cut. The stamp also names the worker's cache.
+stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+audio = json.loads((src / 'data' / 'audio.json').read_text(encoding='utf-8'))
+shutil.rmtree(pub / 'sfx', ignore_errors=True)
+(pub / 'sfx' / stamp).mkdir(parents=True)
+for old in (pub / 'music').glob('*.mp3'):
+    if old.name != 'ambient.mp3':
+        old.unlink()
+sounds = [('music', 'music', t[0]) for t in audio['tracks']] + [('sfx', f'sfx/{stamp}', n) for n in [m[0] for m in audio['moments']] + audio['ticks']]
+for kind, at, name in sounds:
+    (pub / at / f'{name}.mp3').unlink(missing_ok=True)
+    os.link(src / 'data' / kind / f'{name}.mp3', pub / at / f'{name}.mp3')
+(pub / 'credits.txt').write_bytes((src / 'data' / 'AUDIO-CREDITS.txt').read_bytes())
+# Timecrow's lines, under the stamp like the effects (the page carries when each one's last word ends)
+shutil.rmtree(pub / 'lines', ignore_errors=True)
+(pub / 'lines' / stamp).mkdir(parents=True)
+for lid, *_ in audio.get('lines', []):
+    os.link(src / 'data' / 'lines' / f'{lid}.mp4', pub / 'lines' / stamp / f'{lid}.mp4')
+files = json.dumps(['/show/', '/show/panel/', '/media/welcome-idle.mp4', '/media/welcome-take.mp4'] + [f'/{at}/{n}.mp3' for _, at, n in sounds]
+                   + [f'/lines/{stamp}/{lid}.mp4' for lid, *_ in audio.get('lines', [])])
 # never publish a code index that a tool may leave in the build folder
 (pub / '.assetsignore').write_text('.codegraph\n', encoding='utf-8')
 (pub / 'lights').mkdir(exist_ok=True)
@@ -68,12 +92,13 @@ for clip in ('welcome-idle.mp4', 'welcome-take.mp4', 'walkthrough.mp4', 'walkthr
 (pub / 'robots.txt').write_text('User-agent: *\nDisallow: /\n', encoding='utf-8')
 # the tunnel show: /show/ the projector window, /show/panel/ its control panel (one page, two paths), and the service
 # worker that keeps both running offline; the build stamp names the worker's cache, so each build refreshes it
-stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-show = doc((src / 'show.html').read_text(encoding='utf-8').replace('__BUILD__', stamp))
+show = doc((src / 'show.html').read_text(encoding='utf-8').replace('__BUILD__', stamp).replace('__FILES__', files)
+           .replace('__AUDIO__', json.dumps(audio, separators=(',', ':'))))
 (pub / 'show' / 'panel').mkdir(parents=True, exist_ok=True)
 (pub / 'show' / 'index.html').write_text(show, encoding='utf-8')
 (pub / 'show' / 'panel' / 'index.html').write_text(show, encoding='utf-8')
-(pub / 'show' / 'sw.js').write_text((src / 'show-sw.js').read_text(encoding='utf-8').replace('__BUILD__', stamp), encoding='utf-8')
+(pub / 'trigger.ino').write_bytes((src / 'trigger' / 'trigger.ino').read_bytes())  # the Arduino sketch, to flash from any computer
+(pub / 'show' / 'sw.js').write_text((src / 'show-sw.js').read_text(encoding='utf-8').replace('__BUILD__', stamp).replace('__FILES__', files), encoding='utf-8')
 (pub / 'chase').mkdir(exist_ok=True)
 (pub / 'chase' / 'chase.ino').write_bytes((src / 'chase' / 'chase.ino').read_bytes())
 for p in sorted(pub.rglob('*')):

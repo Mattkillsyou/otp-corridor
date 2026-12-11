@@ -31,8 +31,8 @@ body.out { height: 100vh; overflow: hidden; }
   aspect-ratio: 1018 / 1920; transform: translate(-50%, -50%) rotate(var(--turn)) scaleX(var(--flip)); }
 body.turned #pic { height: calc(var(--size) * 100vw); }
 #pic video { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--ground); }
-#take { opacity: 0; transition: opacity 0.2s linear; }
-#take.on { opacity: 1; }
+#take, #say { opacity: 0; transition: opacity 0.2s linear; }
+#take.on, #say.on { opacity: 1; }
 #gate { position: fixed; inset: 0; display: grid; place-content: center; background: var(--ground); }
 #go { min-height: 64px; padding: 0 48px; font-size: 18px; letter-spacing: 0.02em; }
 #tools { position: fixed; left: 16px; top: 16px; display: flex; gap: 8px; }
@@ -57,6 +57,10 @@ h3 { font-family: var(--display); font-size: 12px; font-weight: 400; color: var(
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .row .btn { flex: 1; }
 .big .btn { min-height: 64px; font-size: 19px; }
+#moments { display: grid; grid-template-columns: repeat(3, 1fr); }
+#tracks > .row { display: grid; grid-template-columns: repeat(4, 1fr); }
+#moments .btn, #tracks .btn { padding: 0 8px; }
+@media (max-width: 480px) { #tracks > .row { grid-template-columns: repeat(2, 1fr); } }
 .strip { display: grid; grid-template-columns: repeat(6, 1fr) 14px repeat(7, 1fr); gap: 6px; }
 .cell { display: grid; gap: 4px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--ink); font: 400 11px var(--display); letter-spacing: 0.04em; text-align: center; }
 .cell i { display: block; aspect-ratio: 1; background: #000; border: 1px solid var(--rule-strong); }
@@ -104,6 +108,7 @@ input[type=text] { width: 100%; margin-top: 8px; font-family: ui-monospace, Menl
 <main id="stage" hidden>
   <div id="pic">
     <video id="idle" muted loop playsinline preload="auto" aria-label="Timecrow waiting by a curtain"></video>
+    <video id="say" playsinline preload="auto" aria-label="Timecrow calls you closer"></video>
     <video id="take" playsinline preload="auto" aria-label="Timecrow opens the curtain and welcomes you"></video>
   </div>
   <div id="gate"><button type="button" class="btn primary" id="go" disabled>LOADING</button></div>
@@ -131,6 +136,7 @@ input[type=text] { width: 100%; margin-top: 8px; font-family: ui-monospace, Menl
   <div class="status">
     <div><b>SHOW</b><span id="s-show">CLOSED</span></div>
     <div><b>DMX</b><span id="s-dmx">NO BOX</span></div>
+    <div><b>TRIGGER</b><span id="s-trig">NONE</span></div>
     <div><b>PROJECTOR</b><span id="s-pic">WINDOW</span></div>
     <div><b>OFFLINE</b><span id="s-off">NOT YET</span></div>
     <div><b>WELCOMES</b><span id="s-count">0</span></div>
@@ -143,6 +149,11 @@ input[type=text] { width: 100%; margin-top: 8px; font-family: ui-monospace, Menl
   </div>
   <h2>LIGHTS</h2>
   <div class="strip" id="strip"></div>
+  <h2>MOMENTS</h2>
+  <div class="row" id="moments"></div>
+  <div class="grid2" id="moset"></div>
+  <h2>MUSIC</h2>
+  <div id="tracks"></div>
   <div class="grid2">
     <section><h2>CHASE</h2><div class="row" id="speeds"></div><div id="f-chase"></div></section>
     <section><h2>LEVELS</h2><div id="f-levels"></div></section>
@@ -152,8 +163,9 @@ input[type=text] { width: 100%; margin-top: 8px; font-family: ui-monospace, Menl
   <h2>SETUP</h2>
   <div class="grid2">
     <section><h3>DMX BOX</h3><div id="box"></div></section>
+    <section><h3>TRIGGER</h3><div id="trig"></div></section>
     <section><h3>OPTIS</h3><div id="optis"></div></section>
-    <section><h3>BACK PARS</h3><div id="pars"></div></section>
+    <section><h3>PORTAL PARS</h3><div id="pars"></div></section>
     <section><h3>CHANNEL TEST</h3><div id="desk"></div></section>
   </div>
   <div class="build" id="build"></div>
@@ -166,7 +178,13 @@ const PANEL = /\/panel\/?$/.test(location.pathname);
 const BUILD = '__BUILD__';
 const STORE = 'otp-show';
 const bus = new BroadcastChannel('otp-show');
-const FILES = ['/show/', '/show/panel/', '/media/welcome-idle.mp4', '/media/welcome-take.mp4', '/music/ambient.mp3'];
+// every file the show needs offline, and its music and sound effects from data/audio.json (make_site.py fills both in):
+// tracks [id, name]; moments [id, name, seconds, loudness 50 times a second (0-99), onsets (s)]; ticks [id];
+// take [seconds, loudness 50 times a second]: Timecrow's welcome line, which the portal follows; lines [id, frames, end]:
+// his calls and lead-ins (a lead-in has its moment's id), each clip's length in frames at 24 fps and when his last word
+// ends (s into the clip)
+const FILES = __FILES__;
+const AUDIO = __AUDIO__;
 // A fixture's mode lists its DMX channels from its start address: R G B W are colour, D the dimmer, a number a fixed
 // value. Without a D the level rides on the colour channels.
 const OPTI_MODES = [['R G B D', '4-CH, DISPLAY 4xxx'], ['R G B', '3-CH, DISPLAY 3xxx'], ['R G B 0 0 D', '6-CH, DISPLAY 5xxx'], ['R G B 0 0 0 D', '7-CH, DISPLAY 6xxx']];
@@ -176,16 +194,20 @@ const PAR_MODES = [['R G B', '3-CH  R G B'], ['R G B W', '4-CH  R G B W'], ['D R
 const hex = (rgb) => '#' + rgb.map((c) => Math.round(255 * c ** (1 / 2.2)).toString(16).padStart(2, '0')).join('');
 const lin = (h) => [1, 3, 5].map((k) => (parseInt(String(h).slice(k, k + 2), 16) / 255) ** 2.2 || 0);
 const DEFAULTS = {
+  v: 3, // 3: one Opti at a time with the rest dark, the portal without violet and green (10 Dec 2026, after the preview);
+  // a save from before it loses its chase speed, bell, ember and colours
   opti: { mode: 'R G B D', addr: [1, 11, 21, 31, 41, 51] },
-  par: { mode: 'R G B', addr: [101, 111, 121, 131, 141, 151, 161], role: ['gap', 'gap', 'snow', 'snow', 'snow', 'snow', 'snow'] },
-  speed: 4, master: 1, chase: 0.7, ember: 0.08, snow: 0.2, dip: 0.05, boo: true,
+  par: { mode: 'R G B', addr: [101, 111, 121, 131, 141, 151, 161] },
+  speed: 3, master: 1, chase: 0.7, ember: 0, ring: 1, boo: true,
   music: 0.7, line: 1, duck: 0.5, musicOut: 'L', lineOut: 'R',
+  sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 90, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
   pic: { size: 0.95, x: 0, y: 0, mirror: false, turn: 0 },
-  box: 'auto', port: null,
-  // Optis from the Tree Door: warm, cooling to deep blue (the old gels: open, 203, 202, 201, 200); pars pale and deep steel blue
+  box: 'auto', port: null, trig: null,
+  // the Optis gold, as the midnight clock lights them; the portal takes the next of its three colours on each run of the
+  // chase: ice blue, orange, magenta (Matt, 10 Dec: "i dont like the green around the portal, or the purple")
   color: {
-    opti: [[1, 0.5, 0.16], [1, 0.5, 0.16], [1, 0.56, 0.22], [1, 0.78, 0.55], [0.62, 0.75, 1], [0.25, 0.45, 1]].map(hex),
-    gap: hex([0.35, 0.6, 1]), snow: hex([0.15, 0.45, 1]),
+    opti: new Array(6).fill([1, 0.62, 0.25]).map(hex),
+    ring: [[0.2, 0.55, 1], [1, 0.3, 0.02], [1, 0.03, 0.45]].map(hex),
   },
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -193,6 +215,7 @@ function load() {
   const out = clone(DEFAULTS);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* defaults */ }
+  if (saved.v !== DEFAULTS.v) { delete saved.speed; delete saved.tick; delete saved.ember; delete saved.color; }
   (function fill(a, b) {
     for (const k of Object.keys(a)) {
       if (!b || !(k in b)) continue;
@@ -212,10 +235,10 @@ function set(path, v) {
   localStorage.setItem(STORE, JSON.stringify(cfg));
 }
 const tokens = (mode) => String(mode).trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
-// the 13 lights in walking order from the Tree Door: six Optis on the left wall, then the seven pars at the back
+// the 13 lights: six Optis on the left wall from the Tree Door, then the seven small pars in the portal ring at the end
 const lights = () => [
   ...cfg.opti.addr.map((addr, i) => ({ name: 'O' + (i + 1), addr, mode: cfg.opti.mode, role: 'opti', i })),
-  ...cfg.par.addr.map((addr, i) => ({ name: 'P' + (i + 1), addr, mode: cfg.par.mode, role: cfg.par.role[i], i })),
+  ...cfg.par.addr.map((addr, i) => ({ name: 'P' + (i + 1), addr, mode: cfg.par.mode, role: 'ring', i })),
 ];
 navigator.serviceWorker?.register('/show/sw.js', { scope: '/show/' }).catch(() => {});
 const offline = async () => {
@@ -249,41 +272,82 @@ function projector() {
   const DARK = 3; // seconds of ember between chase runs
   const COOL = 3; // seconds after a welcome before the mat counts again
   const BOO_AT = 32 / 24; // take frame 32, the BOO
-  const OPTI_PEAK = [1, 1, 1, 1, 0.9, 0.85]; // the blue Optis peak lower
-  const idle = $('#idle'), take = $('#take'), music = new Audio();
-  music.loop = true;
+  const LEAD = 0.04; // a DMX frame reaches the lights about this long after it is worked out
+  const BELL_NOTES = [416.6, 1112.4, 2049, 3173.8]; // Hz, the bell's strongest partials (bell.mp3)
+  const idle = $('#idle'), take = $('#take'), say = $('#say'), music = new Audio();
   const show = { look: 'show', test: null, raw: null };
   const now = () => performance.now() / 1000;
-  let started = false, busy = false, busySince = 0, readyAt = 0, count = 0, dip = 0, cycle = 0, view = [];
+  let started = false, busy = false, held = false, busySince = 0, readyAt = 0, count = 0, dip = 0, mOut = 0, cycle = 0, lastTick = -1, view = [], ringLvl = 0;
+  let ln = null, pend = null, talk = 0, idleT = 0, nextCall = Infinity, lastCall = ''; // his lines: the one playing, the one waiting
 
   // ---------------------------------------------------------------- the look, 40 times a second
-  // SHOW: an ember under the Optis; a pulse runs from the Tree Door through the six Optis and on into the GAP pars,
-  // each snapping on for one step and fading over two, then 3 s of ember. The pars hold steel blue. A welcome dips the
-  // pars (0.5 s down, 3 s back) and flashes the Optis white on his BOO.
+  // SHOW: the midnight clock strikes and lights the six Optis one at a time from the Tree Door, the rest dark (Matt,
+  // 10 Dec: "one light at a time the rest at 0"; EMBER puts a glow back under them), each flashing gold on its stroke and
+  // holding until the next takes over, then the portal flares on a seventh stroke and 3 s of dark follow. The portal ring
+  // at the end is a piece of its own (portal() below), with a sound of its own (setGains). When Timecrow comes on, time stops: the pulse and the clock halt, the hall sinks to the
+  // ember, the portal moves with his voice, and his BOO flashes the whole tunnel white; on his last word time starts
+  // again and the pulse leaves the Tree Door. A moment (a sound effect with lights of its own) plays over whichever look
+  // is on. PORTAL sets the ring's level in the show look.
   function levels(dt) {
     const fx = lights();
     if (show.test !== null) return fx.map((f, j) => (j === show.test ? [1, 1, 1, 1] : [0, 0, 0, 0]));
+    const out = look(fx, dt);
+    return mo ? out.map((v, j) => over(v, moment(fx[j], j), moA)) : out;
+  }
+  function look(fx, dt) {
     if (show.look === 'off') return fx.map(() => [0, 0, 0, 0]);
     if (show.look === 'work') return fx.map(() => [1, 1, 1, 1]);
-    const T = SPACING / Math.max(0.5, cfg.speed), F = 2 * T;
-    const steps = fx.some((f) => f.role === 'gap' && f.addr > 0) ? 7 : 6, C = steps * T + F + DARK;
-    cycle = (cycle + dt / C) % 1;
-    const p = cycle * C;
-    const lit = (k) => (p < k * T ? 0 : p < (k + 1) * T ? 1 : Math.max(0, 1 - (p - (k + 1) * T) / F) ** 2);
+    const T = SPACING / Math.max(0.5, cfg.speed), C = 8 * T + DARK; // six strokes, two for the portal's flare, the dark
+    const c0 = cycle; // both positions in this cycle's length, so a new speed does not tick every step at once
+    if (!held) cycle = (cycle + dt / C) % 1;
+    const p = cycle * C, p0 = c0 * C;
+    if (p0 < 6 * T && p >= 6 * T && !(mo && moA >= 1)) { ring.from = ring.shown; ring.fade = 0; ring.run++; } // the portal changes under the flare, never under a moment that hides it
+    for (let k = 0; k < 7; k++) if (k !== lastTick && (p0 <= p ? p0 < k * T && k * T <= p : k * T > p0 || k * T <= p)) { lastTick = k; tick(); } // a slower speed can move a step back past the pulse: it ticks once
+    const lit = (k) => { // one at a time: full on its stroke, settling to a hold, handed on over 0.3 s at the next
+      const h = p - k * T, on = 0.35 + 0.65 * Math.exp(-Math.min(h, T) / 0.5);
+      return h < 0 ? 0 : h < T ? on : on * Math.max(0, 1 - (h - T) / 0.3) ** 2;
+    };
     const tt = busy && take.classList.contains('on') ? take.currentTime : -1;
-    const boo = cfg.boo && tt >= BOO_AT ? (tt < BOO_AT + 0.1 ? 1 : Math.max(0, 1 - (tt - BOO_AT - 0.1) / 0.6) ** 2) : 0;
-    const wash = cfg.snow + (cfg.dip - cfg.snow) * dip;
-    const OPTI = cfg.color.opti.map(lin), GAP = lin(cfg.color.gap), SNOW = lin(cfg.color.snow);
+    const tb = tt < 0 ? -1 : tt - (ac ? lat() : 0) + LEAD + cfg.lead; // the take as it is heard, like the voice follow
+    const boo = cfg.boo && tb >= BOO_AT ? (tb < BOO_AT + 0.1 ? 1 : Math.max(0, 1 - (tb - BOO_AT - 0.1) / 0.6) ** 2) : 0;
+    const OPTI = cfg.color.opti.map(lin), glow = portal(p, 6 * T, C, dt, tt);
     return fx.map((f) => {
-      let rgb, lvl;
-      if (f.role === 'opti') {
-        rgb = OPTI[f.i];
-        lvl = Math.max(cfg.ember, cfg.chase * OPTI_PEAK[f.i] * lit(f.i));
-        if (boo) { rgb = rgb.map((c) => c + (1 - c) * boo); lvl = Math.max(lvl, boo); }
-      } else if (f.role === 'gap') { rgb = GAP; lvl = Math.max(wash, Math.min(1, cfg.chase * 1.4) * lit(6) * (1 - dip)); }
-      else { rgb = SNOW; lvl = wash; }
-      return [...rgb, lvl * cfg.master];
+      let [rgb, lvl] = f.role === 'opti' ? [OPTI[f.i], Math.max(cfg.ember, cfg.chase * lit(f.i))] : glow(f.i);
+      if (f.role === 'opti') lvl += (cfg.ember - lvl) * dip;
+      if (boo) { rgb = rgb.map((c) => c + (1 - c) * boo); lvl = Math.max(lvl, boo); }
+      return [...rgb, lvl * cfg.master * (f.role === 'ring' ? cfg.ring : 1)];
     });
+  }
+  // The portal: seven small pars in a ring. It gathers while the pulse comes down the hall (q climbs from 0 at the door
+  // to 1 at the end), flares as the pulse reaches it and settles in the ember. Each flare brings the next of its colours
+  // and every third one the next animation: a comet round the ring, two comets, the whole ring breathing, or sparks;
+  // each turns, breathes or sparks faster as it gathers. Under Timecrow it moves with his voice instead.
+  const STYLES = ['comet', 'twin', 'breath', 'sparks'];
+  const ring = { run: 0, spin: 0, voice: 0, sparks: 0, fade: 1, from: null, shown: null, lit: [] };
+  function portal(p, arrive, C, dt, tt) {
+    const q = p < arrive ? p / arrive : Math.max(0, 1 - (p - arrive) / (C - arrive)), flare = p < arrive ? 0 : Math.exp(-(p - arrive) / 0.45);
+    ring.spin = (ring.spin + dt * (held ? 0.15 : 0.3 + 1.5 * q + 3 * flare)) % 1;
+    ring.sparks += dt * (held ? 0.5 : 2 + 6 * q + 10 * flare); // each par may spark as its clock passes a whole number
+    ring.fade = Math.min(1, ring.fade + dt / 0.8);
+    const RING = cfg.color.ring.map(lin), to = RING[ring.run % RING.length], style = STYLES[Math.floor(ring.run / 3) % STYLES.length];
+    const k = ring.fade * ring.fade * (3 - 2 * ring.fade), rgb = ring.from && k < 1 ? to.map((c, n) => ring.from[n] + (c - ring.from[n]) * k) : to;
+    ring.shown = rgb;
+    // breathing: in and out every four steps while the pulse comes, out as it arrives, then one slow breath in through the ember
+    const breath = p < arrive ? 0.5 + 0.5 * Math.cos((3 * Math.PI * p) / arrive) : 0.5 - 0.5 * Math.cos((Math.PI * (p - arrive)) / (C - arrive));
+    const v = tt < 0 || !AUDIO.take ? 0 : (AUDIO.take[1][Math.floor((tt - (ac ? lat() : 0) + LEAD + cfg.lead) * 50)] ?? 0) / 99;
+    ring.voice = Math.max(v, ring.voice * Math.exp(-dt / 0.12)); // up with each word at once, down over a moment
+    const white = rgb.map((c) => c + (1 - c) * 0.6 * flare * (1 - dip));
+    return (i) => {
+      const d = (((ring.spin - i / 7) % 1) + 1) % 1; // how far round the ring this light trails the turn
+      const ph = ring.sparks + i * 0.37, n = Math.floor(ph); // this par's spark clock, offset so the seven do not spark together
+      if (ring.lit[i]?.n !== n) ring.lit[i] = { n, on: flick(i + 40, ph, 1) > 0.75 - 0.35 * q }; // whether it sparks is decided as its spark starts
+      const lvl = Math.max(flare, style === 'twin' ? 0.07 + 0.93 * Math.exp(-Math.min(d, (d + 4 / 7) % 1) / 0.14) // the second head three pars behind
+        : style === 'breath' ? 0.08 + (0.15 + 0.5 * q) * breath
+        : style === 'sparks' ? (ring.lit[i].on ? 0.06 + 0.94 * Math.exp(-(ph % 1) / 0.35) : 0.06)
+        : 0.07 + 0.93 * Math.exp(-d / 0.16));
+      const him = 0.04 + 0.96 * ring.voice * (0.8 + 0.2 * Math.cos(2 * Math.PI * d));
+      return [white, lvl + (him - lvl) * dip];
+    };
   }
   const universe = new Uint8Array(512);
   function patch(addr, mode, [r, g, b, lvl]) {
@@ -305,6 +369,8 @@ function projector() {
     const fx = lights(), lv = levels(dt);
     fx.forEach((f, j) => patch(f.addr, f.mode, lv[j]));
     view = lv.map(([r, g, b, l]) => [r * l, g * l, b * l]);
+    const pars = view.filter((_, j) => fx[j].role === 'ring'); // how bright the portal is, 0-1, for its sound
+    ringLvl = pars.length ? pars.reduce((a, c) => a + Math.max(...c), 0) / pars.length : 0;
   }
 
   // ---------------------------------------------------------------- the DMX box over Web Serial
@@ -371,7 +437,7 @@ function projector() {
     if (!navigator.serial || dmx.port || dmx.busy) return;
     dmx.busy = true;
     try {
-      const ports = (await navigator.serial.getPorts()).filter((p) => p.getInfo().usbVendorId);
+      const ports = (await navigator.serial.getPorts()).filter((p) => p.getInfo().usbVendorId && !(cfg.trig && same(p.getInfo(), cfg.trig)));
       const port = cfg.port ? ports.find((p) => same(p.getInfo(), cfg.port)) : ports[0];
       if (!port) { dmx.status = 'NO BOX'; return; }
       await port.open({ baudRate: 250000, dataBits: 8, stopBits: 2, parity: 'none' });
@@ -389,13 +455,82 @@ function projector() {
     await dmx.flight;
     await release(port);
   }
-  navigator.serial?.addEventListener('connect', () => connectDmx());
+  navigator.serial?.addEventListener('connect', () => { connectDmx(); connectTrig(); });
+
+  // ---------------------------------------------------------------- the trigger: an Arduino on USB that sends the line
+  // "T" when someone reaches the spot (trigger/trigger.ino); it works like the mat
+  const trig = { port: null, reader: null, done: null, status: 'NONE', hits: 0, busy: false };
+  async function connectTrig() {
+    if (!navigator.serial || !cfg.trig || trig.port || trig.busy) return;
+    trig.busy = true;
+    try {
+      const port = (await navigator.serial.getPorts()).find((p) => same(p.getInfo(), cfg.trig) && p !== dmx.port);
+      if (!port) { trig.status = 'NONE'; return; }
+      await port.open({ baudRate: 9600 });
+      trig.port = port;
+      trig.status = 'ON';
+      trig.done = listen(port);
+    } catch (e) { trig.status = 'ERROR: ' + e.message; } finally { trig.busy = false; }
+  }
+  async function listen(port) {
+    const r = (trig.reader = port.readable.getReader());
+    let line = '';
+    try {
+      for (;;) {
+        const { value, done } = await r.read();
+        if (done) break;
+        for (const c of value) {
+          if (c !== 10) { line = (line + String.fromCharCode(c)).slice(-20); continue; }
+          if (line.trim() === 'T') { trig.hits++; if (started) welcome(); else start(false).then(welcome); }
+          line = '';
+        }
+      }
+    } catch { /* unplugged */ }
+    try { r.releaseLock(); } catch { /* gone */ }
+    await port.close().catch(() => {});
+    trig.port = trig.reader = null;
+    if (trig.status === 'ON') trig.status = 'NONE';
+  }
+  async function dropTrig() {
+    if (!trig.port) return;
+    await trig.reader?.cancel().catch(() => {});
+    await trig.done;
+  }
 
   // ---------------------------------------------------------------- picture and sound
   const blob = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.blob(); }).then((b) => URL.createObjectURL(b));
   const go = $('#go');
-  const media = Promise.all([blob('/media/welcome-idle.mp4'), blob('/media/welcome-take.mp4'), blob('/music/ambient.mp3')])
-    .then(([a, b, c]) => { idle.src = a; take.src = b; music.src = c; go.disabled = false; go.textContent = 'START'; })
+  // the music and the sound effects are extras: one that will not load stays out and the show runs on
+  const songs = Promise.allSettled(AUDIO.tracks.map(([id]) => blob('/music/' + id + '.mp3')));
+  const effects = Promise.allSettled([...AUDIO.moments.map(([id]) => id), ...AUDIO.ticks].map((id) =>
+    fetch('/sfx/' + BUILD + '/' + id + '.mp3').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(id)))).then((data) => [id, data])));
+  const tracks = {};
+  let playing = '';
+  // his lines, extras like the music: one that will not load is never planned
+  const LINE = Object.fromEntries((AUDIO.lines ?? []).map(([id, frames, end]) => [id, { frames, end }]));
+  const clips = {};
+  const sayings = Promise.allSettled(Object.keys(LINE).map((id) => blob('/lines/' + BUILD + '/' + id + '.mp4').then((u) => [id, u])));
+  // the backing track: the one picked, on a loop, or ALL of them in turn
+  function cue(next) {
+    const ids = AUDIO.tracks.map(([id]) => id).filter((id) => tracks[id]);
+    if (!ids.length) return;
+    const all = !tracks[cfg.track];
+    const id = !all ? cfg.track : next || !ids.includes(playing) ? ids[(ids.indexOf(playing) + 1) % ids.length] : playing;
+    music.loop = !all;
+    if (id !== playing) { playing = id; music.src = tracks[id]; }
+    if (started) music.play().catch(() => {});
+  }
+  music.addEventListener('ended', () => cue(true));
+  const media = Promise.all([blob('/media/welcome-idle.mp4'), blob('/media/welcome-take.mp4')])
+    .then(async ([a, b]) => {
+      idle.src = a;
+      take.src = b;
+      (await songs).forEach((r, k) => { if (r.status === 'fulfilled') tracks[AUDIO.tracks[k][0]] = r.value; });
+      (await sayings).forEach((r) => { if (r.status === 'fulfilled') clips[r.value[0]] = r.value[1]; });
+      cue(false);
+      go.disabled = false;
+      go.textContent = 'START';
+    })
     .catch(() => { go.textContent = 'NO MEDIA'; });
   function applyPic() {
     const p = cfg.pic, s = document.documentElement.style;
@@ -407,8 +542,9 @@ function projector() {
     document.body.classList.toggle('turned', p.turn % 180 !== 0);
   }
   applyPic();
-  // music and Timecrow's line each to the left, the right or both outputs of the iMac's jack
-  let ac = null, musicGain = null, lineGain = null, merger = null;
+  // the music, Timecrow's line and the effects each to the left, the right or both outputs of the iMac's jack
+  let ac = null, musicGain = null, lineGain = null, sfxGain = null, humGain = null, humSrc = null, merger = null;
+  const bufs = {}; // the sound effects, decoded
   function sound() {
     ac = new AudioContext();
     merger = ac.createChannelMerger(2);
@@ -416,25 +552,233 @@ function projector() {
     const mono = () => Object.assign(ac.createGain(), { channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     musicGain = mono();
     lineGain = mono();
+    sfxGain = mono();
+    humGain = Object.assign(ac.createGain(), { channelCount: 1, channelCountMode: 'explicit' });
+    humGain.gain.value = 0;
+    humGain.connect(sfxGain);
     ac.createMediaElementSource(music).connect(musicGain);
     ac.createMediaElementSource(take).connect(lineGain);
+    ac.createMediaElementSource(say).connect(lineGain);
     route();
+    effects.then(async (all) => {
+      for (const r of all) if (r.status === 'fulfilled') bufs[r.value[0]] = await ac.decodeAudioData(r.value[1]).catch(() => undefined);
+      if (!bufs.portal) return;
+      humSrc = Object.assign(ac.createBufferSource(), { buffer: bufs.portal, loop: true }); // runs all the time, heard as setGains lets it
+      // the bell's own notes carved out of it: its theremin glides round the bell's G sharp, and the bell seemed to bend
+      // (Matt, 11 Dec: "why did the bell sound of the hallway lights change")
+      let node = humSrc;
+      for (const f of BELL_NOTES) {
+        const n = ac.createBiquadFilter();
+        n.type = 'notch';
+        n.frequency.value = f;
+        n.Q.value = 4;
+        node.connect(n);
+        node = n;
+      }
+      node.connect(humGain);
+      humSrc.start();
+    });
     return ac.resume();
   }
   function route() {
     if (!ac) return;
-    for (const [g, side] of [[musicGain, cfg.musicOut], [lineGain, cfg.lineOut]]) {
+    for (const [g, side] of [[musicGain, cfg.musicOut], [lineGain, cfg.lineOut], [sfxGain, cfg.sfxOut]]) {
       g.disconnect();
       if (side !== 'R') g.connect(merger, 0, 0);
       if (side !== 'L') g.connect(merger, 0, 1);
     }
   }
-  const gains = { m: -1, l: -1 };
+  const gains = { m: -1, l: -1, s: -1, h: 0, r: 1 };
   function setGains() {
     if (!ac) return;
-    const m = cfg.music * (1 - (1 - cfg.duck) * dip), l = cfg.line;
+    const m = cfg.music * Math.cos((mOut * Math.PI) / 2) * (1 - (1 - cfg.duck) * Math.max(dip, talk)), l = cfg.line, s = cfg.sfx;
     if (Math.abs(m - gains.m) > 0.002) musicGain.gain.setTargetAtTime((gains.m = m), ac.currentTime, 0.05);
     if (Math.abs(l - gains.l) > 0.002) lineGain.gain.setTargetAtTime((gains.l = l), ac.currentTime, 0.05);
+    if (Math.abs(s - gains.s) > 0.002) sfxGain.gain.setTargetAtTime((gains.s = s), ac.currentTime, 0.05);
+    // the portal's sound (PORTAL SOUND): louder and higher as the portal brightens, out under a moment, a little down
+    // under him like the bell (Matt, 10 Dec: "the portal lights should also have a layer of sfx attached to it")
+    const h = show.look === 'show' && show.test === null && !show.raw ? cfg.hum * Math.sqrt(ringLvl) * (1 - mOut) * (1 - 0.4 * Math.max(dip, talk)) : 0, r = 0.85 + 0.4 * ringLvl;
+    if (Math.abs(h - gains.h) > 0.002) humGain.gain.setTargetAtTime((gains.h = h), ac.currentTime, 0.08);
+    if (humSrc && Math.abs(r - gains.r) > 0.002) humSrc.playbackRate.setTargetAtTime((gains.r = r), ac.currentTime, 0.08);
+  }
+
+  // ---------------------------------------------------------------- moments: a sound effect and the lights that move with it
+  // A moment's lights follow its sound: the loudness (e, 0-1) and the time since its last onset (h, s; k counts them,
+  // n is how many; h2 and k2 the same for its quieter onsets). They play over the look: the lights go over in the 0.15 s
+  // before the sound starts (so a hit at its very start still flashes in full) and come back over 0.6 s once it has
+  // died away, the chase starting again from the Tree Door; a welcome, a look, a test or RAW cuts them short. AUTO
+  // plays one now and then, EVERY seconds apart give or take 40 percent, never the same one twice running, in the dark
+  // after the pulse reaches the portal.
+  const MO = Object.fromEntries(AUDIO.moments.map(([id, name, dur, env, hits, soft = []]) => {
+    let last = env.length - 1;
+    while (last > 0 && env[last] < 20) last--;
+    return [id, { name, dur, env, hits, soft, tail: Math.min(dur, (last + 1) / 50 + 0.25) }];
+  }));
+  const rnd = (a) => { const s = Math.sin(a * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s); };
+  const flick = (j, t, hz) => rnd(j * 131 + Math.floor(t * hz)); // a new random level hz times a second, one per light
+  const near = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+  // two lights on one fixture, added as light: [colour, level] each
+  const add = ([c, l], [C, L]) => { const m = c.map((v, n) => v * l + C[n] * L), top = Math.max(...m); return top > 0 ? [m.map((v) => v / top), Math.min(1, top)] : [c, 0]; };
+  const COLD = [0.8, 0.88, 1], GOLD = [1, 0.62, 0.25], BLOOD = [1, 0.02, 0], PINE = [0.04, 1, 0.08], STORM = [0.1, 0.3, 1],
+    GHOST = [0.5, 1, 0.85], WHITE = [1, 1, 1], EMBER = [1, 0.4, 0.08];
+  // a lightning flash h seconds after a crack: one hard flash, then an afterglow (one flash a crack: the claps come close together)
+  const strike = (h) => (h < 0.08 ? 1 : 0.6 * Math.exp(-(h - 0.08) / 0.12));
+  // each returns a light's colour and level; x runs from 0 at the Tree Door to 1 at the portal
+  const ROUTINES = {
+    // the storm: the hall goes dark and the portal rumbles deep blue, every crack strikes the whole tunnel white, and
+    // each roll of thunder between them flickers down the hall and lights the portal
+    thunder: (f, j, x, s) => {
+      const fl = s.k < 0 ? 0 : strike(s.h) * (s.h < 0.08 ? 1 : 0.55 + 0.45 * rnd(j * 7 + s.k));
+      const sheet = s.h2 < 0.6 ? 0.55 * Math.exp(-s.h2 / 0.15) * (0.4 + 0.6 * x) * (0.6 + 0.4 * rnd(j * 11 + s.k2)) : 0;
+      const base = f.role === 'ring' ? 0.06 + 0.36 * s.e : 0.006 + 0.12 * s.e * s.e, hot = Math.max(fl, sheet), w = hot / (hot + base + 1e-6);
+      return [STORM.map((c, n) => c + (COLD[n] - c) * w), f.role === 'ring' ? Math.max(fl, base + 0.6 * sheet) : Math.max(hot, base)]; // a strike fades into the storm, not back to it; the rumble's flickers light the portal too
+    },
+    // the tunnel turns blood red, and each caw sweeps out of the portal and down the hall to the door
+    crow: (f, j, x, s) => [BLOOD, Math.min(1, 0.1 + (s.k < 0 ? 0 : 0.9 * near(x, 1 - s.h / 0.45, 0.16) + (f.role === 'ring' ? 0.6 * Math.exp(-s.h / 0.3) : 0)))],
+    // each stroke of the clock lights one more light in gold, from the door round to the portal; the twelfth lights them
+    // all. MIDNIGHT left the show on 10 Dec (the bell chase is the clock now); these lights stay for any moment without its own
+    midnight: (f, j, x, s) => [GOLD, (j <= s.k || s.k === s.n - 1) ? 0.1 + 0.25 * Math.min(1, 2 * s.e) + 0.65 * Math.exp(-s.h / 0.5) : 0.008],
+    // HO in red, HO in green, HO in red: the whole tunnel flashes on every one, and holds on the long last one
+    laugh: (f, j, x, s) => (s.k < 0 ? [BLOOD, 0.01] : [s.k % 2 ? PINE : BLOOD, 0.22 + 0.78 * Math.max(Math.exp(-s.h / 0.22), s.k === s.n - 1 ? s.e : 0)]),
+    // the tunnel turns red and green, and every jingle sends the sleigh out of the portal in gold and down the hall to
+    // the Tree Door in under half a second
+    sleigh: (f, j, x, s) => {
+      const hall = [j % 2 ? PINE : BLOOD, 0.06 + 0.3 * s.e];
+      if (s.k < 0) return hall;
+      const head = 1 - s.h / 0.45, d = x - head; // where the sleigh is on this jingle's flight; d > 0 once it has passed
+      return add(hall, [GOLD, f.role === 'ring' ? Math.exp(-s.h / 0.3) : d < 0 ? near(x, head, 0.07) : Math.exp(-d / 0.2)]);
+    },
+    // the tunnel glows pale green; the ghost rises out of the portal, drifts down the hall to the door and back with its
+    // moan, and flares white on each wail
+    ghost: (f, j, x, s) => {
+      const wail = s.k < 0 ? 0 : Math.exp(-s.h / 0.6), at = Math.max(near(x, 0.55 + 0.45 * Math.cos(s.t * 0.9), 0.25), f.role === 'ring' ? 0.4 : 0.18);
+      return [GHOST.map((c) => c + (1 - c) * 0.6 * wail), 0.01 + 0.99 * Math.min(1, (0.25 + 0.9 * s.e + 0.4 * wail) * at) * (0.9 + 0.1 * Math.sin(s.t * (1.7 + 0.31 * j) + 2.1 * j))]; // a slow shimmer, not a flicker
+    },
+    // four knocks flash out of the dark from the Tree Door; on the fifth the whole tunnel bleeds red
+    knock: (f, j, x, s) => (s.k < 0 ? [WHITE, 0.006] : s.k < 4 ? [EMBER, 0.95 * Math.exp(-s.h / 0.14) * (1 - 0.75 * x)] : [BLOOD, 0.25 + 0.75 * Math.exp(-s.h / 0.35)]),
+  };
+  let mo = null, moA = 0, nextAuto = Infinity, lastMo = '';
+  const lat = () => ac.outputLatency || ac.baseLatency || 0;
+  function moment(f, j) {
+    const [rgb, l] = (ROUTINES[mo.id] ?? ROUTINES.midnight)(f, j, f.role === 'opti' ? f.i / 6 : 1, mo.s);
+    return [...rgb, Math.min(1, l) * cfg.master];
+  }
+  // a moment over the look, mixed as light (colour times level) and handed back as colour plus level
+  function over([r, g, b, l], [R, G, B, L], a) {
+    const mix = [r * l + (R * L - r * l) * a, g * l + (G * L - g * l) * a, b * l + (B * L - b * l) * a], top = Math.max(...mix);
+    return top > 0 ? [...mix.map((c) => c / top), top] : [0, 0, 0, 0];
+  }
+  function fire(id) {
+    const m = MO[id];
+    if (!m || !bufs[id] || !sfxGain || busy || show.test !== null || show.raw) return;
+    stopMoment();
+    const src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = bufs[id];
+    src.connect(g).connect(sfxGain);
+    const at = ac.currentTime + 0.2;
+    src.start(at);
+    mo = { id, m, at, src, g, wall: now(), cut: Infinity, back: false, s: { t: -1, e: 0, h: Infinity, k: -1, h2: Infinity, k2: -1, n: m.hits.length, dur: m.dur } };
+    lastMo = id;
+    nextAuto = Math.max(nextAuto, now() + cfg.every / 2);
+  }
+  function stopMoment() {
+    if (!mo || mo.cut < Infinity) return;
+    mo.cut = Math.max(0, mo.s.t);
+    mo.g.gain.setTargetAtTime(0, ac.currentTime, 0.06);
+    try { mo.src.stop(ac.currentTime + 0.4); } catch { /* already over */ }
+  }
+  function auto() {
+    const ids = AUDIO.moments.map(([id]) => id).filter((id) => bufs[id]), fresh = ids.filter((id) => id !== lastMo);
+    if (!ids.length) return;
+    const id = (fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))];
+    if (!(cfg.leadIns && plan(id, 'auto'))) { if (!inGap()) return; fire(id); } // without its lead-in, in the dark as before
+    lastMo = id;
+    nextAuto = now() + cfg.every * (0.6 + 0.8 * Math.random());
+  }
+  // where the sound is now, as the lights should show it: they lag a DMX frame, the sound lags the output's buffer
+  function momentFrame() {
+    if (!mo) { moA = 0; return; }
+    const { m, s } = mo, t = ac.currentTime - lat() + LEAD + cfg.lead - mo.at, end = Math.min(m.tail, mo.cut);
+    const e = t >= 0 && t < m.dur ? (m.env[Math.floor(t * 50)] ?? 0) / 99 : 0;
+    s.e = Math.max(e, s.e * Math.exp(-Math.max(0, t - s.t) / 0.12)); // up at once, down over a moment: a dying tail does not sputter
+    s.t = t;
+    while (s.k + 1 < m.hits.length && m.hits[s.k + 1] <= t) s.k++;
+    s.h = s.k < 0 ? Infinity : t - m.hits[s.k];
+    while (s.k2 + 1 < m.soft.length && m.soft[s.k2 + 1] <= t) s.k2++;
+    s.h2 = s.k2 < 0 ? Infinity : t - m.soft[s.k2];
+    moA = Math.max(0, Math.min(1, (t + 0.15) / 0.15, 1 - (t - end) / (mo.cut < Infinity ? 0.3 : 0.6)));
+    if (t > end && !mo.back) { mo.back = true; restart(1.2); } // as the lights come back, the pulse sets off from the Tree Door
+    if (t > end && !moA) mo = null;
+  }
+  // the chase's bell: a stroke of the midnight clock on each step, silent while time stands still for his welcome or a
+  // moment plays, a little quieter under his lines (Matt, 10 Dec: "i want the clock dings to continue while hes talking,
+  // just to turn down slightly")
+  function tick() {
+    const b = bufs.bell;
+    if (!b || !sfxGain || !cfg.tick || held || mo || !started) return;
+    const src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = b;
+    g.gain.value = cfg.tick * (ln ? 0.6 : 1);
+    src.connect(g).connect(sfxGain);
+    src.start(ac.currentTime + Math.max(0, LEAD - lat() + cfg.lead));
+  }
+
+  // ---------------------------------------------------------------- his lines
+  // Matt, 10 Dec: "they need to be walking towards timecrow while hearing him talk in a funny wa ylike "come closer" etc",
+  // "before the effect, tc should talk, not during", "the sfx can go over his voice". In SHOW he calls (lure-1 to
+  // lure-5) now and then (CALLS, CALL EVERY seconds give or take 40 percent, never within 15 s of AUTO's next moment),
+  // and before each moment he says its lead-in (LEAD-INS), the effect starting 0.25 s before his last word ends. A line
+  // starts as the idle loop comes round to its first drawing, where each clip starts, and the idle carries on from the
+  // drawing the clip ends on; AUTO's lead-in waits for a loop point that lands its effect in the dark after the pulse
+  // reaches the portal, as AUTO's moments did. The music goes to MUSIC UNDER HIM under a call and out from a lead-in
+  // through its effect; the bell goes on at 0.6 under both.
+  const INTRO = 0.25; // the effect starts this long before his last word ends (LINE end: s into the clip)
+  function plan(id, how) { // how: 'call', 'auto' or 'panel'
+    if (!clips[id] || !LINE[id]) return false;
+    pend = { id, how, moment: MO[id] ? id : null, since: now() };
+    say.src = clips[id]; // on its first drawing by the loop point
+    return true;
+  }
+  function speak() {
+    const { id, moment } = pend;
+    pend = null;
+    say.currentTime = 0;
+    ln = { id, moment, fireAt: LINE[id].end - INTRO - 0.2, fired: false, wall: now() }; // fire() starts the sound 0.2 s on
+    if (!moment) lastCall = id;
+    say.play().then(() => say.classList.add('on')).catch(() => { ln = null; });
+  }
+  // a line stops early (a welcome, a look, the panel): the idle takes over on the drawing the clip had reached
+  function hush() {
+    pend = null;
+    if (!ln) return;
+    say.pause();
+    if (!busy) idleT = idle.currentTime = (Math.floor(say.currentTime * 24) % 96) / 24;
+    say.classList.remove('on');
+    ln = null;
+  }
+  say.addEventListener('ended', () => {
+    if (!ln) return;
+    idleT = idle.currentTime = (LINE[ln.id].frames % 96) / 24;
+    say.classList.remove('on');
+    nextCall = Math.max(nextCall, now() + (ln.moment ? 20 : cfg.callEvery * (0.6 + 0.8 * Math.random())));
+    ln = null;
+  });
+  function call() {
+    const ids = Object.keys(LINE).filter((id) => !MO[id] && clips[id]), fresh = ids.filter((id) => id !== lastCall);
+    if (ids.length) plan((fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))], 'call');
+    else nextCall = Infinity;
+  }
+  // each beat: a waiting line starts on the idle's loop point; a lead-in fires its moment on cue
+  function lines(t, dt) {
+    const it = idle.currentTime, round = it < idleT - 2;
+    idleT = it;
+    const late = pend && t - pend.since > (pend.how === 'auto' ? 30 : 5); // no loop point comes while a hidden page pauses the idle
+    if (pend && !ln && !busy && (late || (round && (pend.how !== 'auto' || [0, 0.3].every((e) => gapAt(LINE[pend.id].end - INTRO - 0.2 + e)))))) speak(); // fire() in the dark
+    if (ln?.moment && !ln.fired && say.currentTime >= ln.fireAt) { ln.fired = true; fire(ln.moment); }
+    if (ln && t - ln.wall > 30) hush(); // a clip that never ended
+    talk = ln ? Math.min(1, talk + dt / 0.3) : Math.max(0, talk - dt / 0.3);
+    if (cfg.calls && started && show.look === 'show' && show.test === null && !show.raw && !busy && !mo && !ln && !pend && t >= nextCall && t >= readyAt
+      && (!cfg.auto || nextAuto - t > 15)) call();
   }
 
   // ---------------------------------------------------------------- start, welcome
@@ -461,7 +805,9 @@ function projector() {
     if (click) openPanel();
     try { await sound(); } catch { /* the lights and the picture run without it */ }
     idle.play().catch(() => {});
-    music.play().catch(() => {});
+    cue(false);
+    nextAuto = now() + cfg.every * (0.6 + 0.8 * Math.random());
+    nextCall = now() + cfg.callEvery * (0.3 + 0.4 * Math.random());
     navigator.wakeLock?.request('screen').catch(() => {});
   }
   function welcome() {
@@ -469,9 +815,24 @@ function projector() {
     busy = true;
     busySince = now();
     count++;
+    stopMoment();
+    hush();
     take.currentTime = 0;
     take.play().then(() => take.classList.add('on')).catch(() => { busy = false; });
   }
+  // the chase from the Tree Door: its first step lights (and ticks) lead seconds from now
+  function restart(lead) {
+    cycle = Math.max(0, 1 - lead / ((8 * SPACING) / Math.max(0.5, cfg.speed) + DARK));
+    lastTick = -1;
+  }
+  // the dark between the pulse reaching the portal and the next run: AUTO's moments wait for it
+  const gapAt = (d) => { // d seconds from now (time running)
+    const T = SPACING / Math.max(0.5, cfg.speed), C = 8 * T + DARK, p = ((cycle + d / C) % 1) * C;
+    return p >= 6 * T + 0.3 && p < 8 * T + DARK - 1;
+  };
+  const inGap = () => gapAt(0);
+  // his last word, take seconds: time starts again a moment after it
+  const RESUME = (() => { const e = AUDIO.take?.[1] ?? []; let i = e.length - 1; while (i > 0 && e[i] < 12) i--; return i > 0 ? (i + 1) / 50 + 0.05 : Infinity; })();
   // the welcome ends on the loop's first drawing: restart the loop there and let the welcome fade off it
   function ended() {
     idle.currentTime = 0;
@@ -479,6 +840,8 @@ function projector() {
     take.classList.remove('on');
     busy = false;
     readyAt = now() + COOL;
+    nextAuto = Math.max(nextAuto, now() + 10); // no moment or call straight after him
+    nextCall = Math.max(nextCall, now() + 10);
   }
   take.addEventListener('ended', ended);
   for (const a of ['play', 'pause', 'stop']) try { navigator.mediaSession.setActionHandler(a, () => {}); } catch { /* no media session */ }
@@ -510,18 +873,31 @@ function projector() {
     else welcome();
   });
   document.addEventListener('visibilitychange', () => { if (started && document.visibilityState === 'visible') navigator.wakeLock?.request('screen').catch(() => {}); });
-  addEventListener('storage', (e) => { if (e.key === STORE) { cfg = load(); applyPic(); route(); } });
+  addEventListener('storage', (e) => {
+    if (e.key !== STORE) return;
+    cfg = load(); applyPic(); route(); cue(false);
+    if ((!cfg.calls && pend?.how === 'call') || (!cfg.leadIns && pend)) pend = null;
+    if (started) nextAuto = Math.min(nextAuto, now() + 1.4 * cfg.every); // a shorter EVERY counts from now (START sets the first wait)
+  });
   bus.onmessage = async ({ data: m }) => {
     if (m.t === 'welcome') welcome();
-    else if (m.t === 'look') Object.assign(show, { look: m.look, test: null, raw: null });
-    else if (m.t === 'test') show.test = m.i;
-    else if (m.t === 'raw') show.raw = m.on ? { from: m.from, vals: m.vals } : null;
+    else if (m.t === 'moment') { // with LEAD-INS his lead-in first (m.bare: the effect alone, now)
+      stopMoment();
+      hush();
+      if (m.id && (m.bare || !cfg.leadIns || busy || show.test !== null || show.raw || !started || !plan(m.id, m.auto ? 'auto' : 'panel'))) fire(m.id);
+    }
+    else if (m.t === 'say') { stopMoment(); hush(); if (LINE[m.id] && !MO[m.id]) plan(m.id, 'call'); } // a call now (the preview recorder)
+    else if (m.t === 'look') { stopMoment(); hush(); Object.assign(show, { look: m.look, test: null, raw: null }); }
+    else if (m.t === 'test') { stopMoment(); hush(); show.test = m.i; }
+    else if (m.t === 'raw') { stopMoment(); hush(); show.raw = m.on ? { from: m.from, vals: m.vals } : null; }
     else if (m.t === 'connect') { cfg = load(); await dropDmx(); connectDmx(); }
+    else if (m.t === 'trigger') { cfg = load(); await dropTrig(); connectTrig(); }
     else if (m.t === 'hello') post();
   };
   const post = () => bus.postMessage({
-    t: 'state', build: BUILD, started, busy, count, look: show.look, test: show.test, raw: !!show.raw,
+    t: 'state', build: BUILD, started, busy, count, look: show.look, test: show.test, raw: !!show.raw, mo: (mo && mo.cut === Infinity ? mo.id : null) ?? ln?.moment ?? pend?.moment ?? null, say: ln?.id ?? null, track: playing,
     full: !!document.fullscreenElement, ext: screen.isExtended, dmx: dmx.port ? dmx.kind : dmx.status, err: dmx.err, view,
+    trig: trig.status, hits: trig.hits,
   });
 
   // ---------------------------------------------------------------- the clock
@@ -537,17 +913,32 @@ function projector() {
     const t = now(), dt = Math.min(0.2, t - last);
     last = t;
     if (busy && t - busySince > 15) { take.pause(); ended(); } // a welcome that never ended
-    dip = busy ? Math.min(1, dip + dt / 0.5) : Math.max(0, dip - dt / 3);
+    if (mo && t - mo.wall > mo.m.dur + 5) mo = null; // a moment whose sound clock stopped
+    const was = held;
+    held = busy && !(take.currentTime >= RESUME); // time stands still while he talks
+    if (was && !held) restart(0.6); // his last word: the pulse leaves the Tree Door
+    if (cfg.auto && started && show.look === 'show' && show.test === null && !show.raw && !busy && !mo && !ln && !pend && t >= nextAuto && t >= readyAt + 5
+      && (cfg.leadIns || inGap())) auto();
+    lines(t, dt);
+    dip = held ? Math.min(1, dip + dt / 0.5) : Math.max(0, dip - dt / (busy ? 0.6 : 3));
+    momentFrame();
+    // the music fades out over 0.6 s as a moment starts and back in over 2 s once its sound has died away (Matt, 10 Dec:
+    // "the music should fade out and then back in after the effect")
+    // (and from the start of his lead-in to it)
+    mOut = (mo && !mo.back) || ln?.moment ? Math.min(1, mOut + dt / 0.6) : Math.max(0, mOut - dt / 2);
     render(dt);
     pump();
     setGains();
     if (padPressed()) { if (started) welcome(); else start(false).then(welcome); }
     if (++n % 4 === 0) post();
     if (n % 40 === 0 && !dmx.port) connectDmx();
+    if (n % 40 === 20 && !trig.port) connectTrig();
   });
   connectDmx();
+  connectTrig();
   start(false);
-  window.otp = { universe, dmx, show }; // for checking from the console
+  window.otp = { universe, dmx, show, bufs, music, ring, gains, ringLvl: () => ringLvl, inGap, phase: () => cycle, step: () => lastTick, RESUME,
+    say, LINE, line: () => ({ ln, pend }), moment: () => mo?.id ?? null, gapAt }; // for checking from the console
 }
 
 // ================================================================ the control panel
@@ -597,10 +988,10 @@ function panel() {
   painters.push(() => lights().forEach((f, j) => { cells[j].querySelector('small').textContent = f.addr > 0 ? f.addr : 'OFF'; }));
 
   // ---------------------------------------------------------------- chase, levels, sound, picture
-  $('#speeds').replaceWith(pick('speed', [[3, 'SLOW'], [4, '4 M/S'], [5, 'FAST']]));
+  $('#speeds').replaceWith(pick('speed', [[2, 'SLOW'], [3, '3 M/S'], [4, 'FAST']]));
   $('#f-chase').append(fader('speed', 'SPEED', 1, 8, 0.1, (v) => v.toFixed(1) + ' m/s'));
   $('#f-levels').append(fader('master', 'MASTER', 0, 1, 0.01), fader('chase', 'CHASE', 0, 1, 0.01), fader('ember', 'EMBER', 0, 0.5, 0.01),
-    fader('snow', 'SNOW', 0, 1, 0.01), fader('dip', 'DIP', 0, 0.5, 0.01), labelled('BOO FLASH', pick('boo', [[true, 'ON'], [false, 'OFF']])));
+    fader('ring', 'PORTAL', 0, 1, 0.01), labelled('BOO FLASH', pick('boo', [[true, 'ON'], [false, 'OFF']])));
   const swatch = (path, name) => {
     const input = h('input', { type: 'color' });
     input.addEventListener('input', () => set(path, input.value));
@@ -611,10 +1002,26 @@ function panel() {
   reset.addEventListener('click', () => { set('color', clone(DEFAULTS.color)); repaint(); });
   $('#f-levels').append(
     labelled('OPTI COLOUR', h('div', { className: 'row sws' }, ...cfg.opti.addr.map((_, i) => swatch(`color.opti.${i}`, 'O' + (i + 1))))),
-    labelled('PAR COLOUR', h('div', { className: 'row sws' }, swatch('color.gap', 'GAP'), swatch('color.snow', 'SNOW'), reset)));
+    labelled('PORTAL COLOUR', h('div', { className: 'row sws' }, ...cfg.color.ring.map((_, i) => swatch(`color.ring.${i}`, String(i + 1))), reset)));
   const SIDES = [['L', 'LEFT'], ['R', 'RIGHT'], ['B', 'BOTH']];
-  $('#f-sound').append(fader('music', 'MUSIC', 0, 1, 0.01), fader('line', 'TIMECROW', 0, 1, 0.01), fader('duck', 'MUSIC UNDER HIM', 0, 1, 0.01),
-    labelled('MUSIC OUT', pick('musicOut', SIDES)), labelled('TIMECROW OUT', pick('lineOut', SIDES)));
+  $('#f-sound').append(fader('music', 'MUSIC', 0, 1, 0.01), fader('line', 'TIMECROW', 0, 1, 0.01), fader('sfx', 'EFFECTS', 0, 1, 0.01),
+    fader('tick', 'BELL', 0, 1, 0.01), fader('hum', 'PORTAL SOUND', 0, 1, 0.01), fader('duck', 'MUSIC UNDER HIM', 0, 1, 0.01),
+    labelled('MUSIC OUT', pick('musicOut', SIDES)), labelled('TIMECROW OUT', pick('lineOut', SIDES)), labelled('EFFECTS OUT', pick('sfxOut', SIDES)));
+
+  // ---------------------------------------------------------------- moments and music
+  const moBtns = AUDIO.moments.map(([id, name]) => {
+    const b = h('button', { type: 'button', className: 'btn', textContent: name });
+    b.addEventListener('click', () => send({ t: 'moment', id: st?.mo === id ? null : id }));
+    $('#moments').append(b);
+    return [id, b];
+  });
+  const ms = (v) => (v > 0 ? '+' : '') + Math.round(v * 1000) + ' ms';
+  const onOff = [[true, 'ON'], [false, 'OFF']];
+  $('#moset').append(h('section', {}, labelled('AUTO', pick('auto', onOff)), fader('every', 'EVERY', 20, 300, 5, (v) => v + ' s'),
+    labelled('LEAD-INS', pick('leadIns', onOff))),
+    h('section', {}, labelled('CALLS', pick('calls', onOff)), fader('callEvery', 'CALL EVERY', 15, 180, 5, (v) => v + ' s'),
+      fader('lead', 'LIGHT SYNC', -0.2, 0.2, 0.01, ms)));
+  $('#tracks').append(pick('track', [['all', 'ALL'], ...AUDIO.tracks]));
   $('#f-pic').append(fader('pic.size', 'SIZE', 0.3, 1.5, 0.01), fader('pic.x', 'LEFT RIGHT', -0.5, 0.5, 0.005), fader('pic.y', 'UP DOWN', -0.5, 0.5, 0.005),
     labelled('MIRROR', pick('pic.mirror', [[false, 'OFF'], [true, 'ON']])), labelled('TURN', pick('pic.turn', [[0, '0'], [90, '90'], [270, '270']])));
 
@@ -631,6 +1038,19 @@ function panel() {
     } catch { /* closed the chooser */ }
   });
   $('#box').append(pick('box', [['auto', 'AUTO'], ['pro', 'PRO'], ['open', 'OPEN DMX']], () => send({ t: 'connect' })), h('div', { className: 'row' }, connect));
+  const connectTrigger = h('button', { type: 'button', className: 'btn primary', textContent: 'CONNECT TRIGGER' });
+  connectTrigger.addEventListener('click', async () => {
+    if (!navigator.serial) { $('#s-trig').textContent = 'USE CHROME'; return; }
+    try {
+      const port = await navigator.serial.requestPort();
+      const { usbVendorId, usbProductId } = port.getInfo();
+      // every DMX box here is an FTDI chip: a trigger on one could take the box's place
+      if (!usbVendorId || usbVendorId === 0x0403) { $('#s-trig').textContent = 'PICK THE ARDUINO'; return; }
+      set('trig', { usbVendorId, usbProductId });
+      send({ t: 'trigger' });
+    } catch { /* closed the chooser */ }
+  });
+  $('#trig').append(h('div', { className: 'row' }, connectTrigger));
   const addrInputs = [];
   function group(key, modes, n) {
     const sel = h('select', { ariaLabel: 'Mode' }, ...modes.map(([v, l]) => h('option', { value: v, textContent: l })), h('option', { value: '', textContent: 'CUSTOM' }));
@@ -652,14 +1072,7 @@ function panel() {
         repaint();
       });
       painters.push(() => { inp.value = cfg[key].addr[i]; });
-      const cellKids = [h('span', { className: 'tag', textContent: (key === 'opti' ? 'O' : 'P') + (i + 1) }), inp];
-      if (key === 'par') {
-        const role = h('button', { type: 'button', className: 'btn' });
-        role.addEventListener('click', () => { const r = cfg.par.role.slice(); r[i] = r[i] === 'gap' ? 'snow' : 'gap'; set('par.role', r); repaint(); });
-        painters.push(() => { role.textContent = cfg.par.role[i].toUpperCase(); });
-        cellKids.push(role);
-      }
-      grid.append(h('label', {}, ...cellKids));
+      grid.append(h('label', {}, h('span', { className: 'tag', textContent: (key === 'opti' ? 'O' : 'P') + (i + 1) }), inp));
       addrInputs.push({ inp, key, i });
     }
     return [sel, txt, grid];
@@ -703,10 +1116,12 @@ function panel() {
   function live() {
     const ok = st && Date.now() - seen < 1500;
     $('#s-show').textContent = !ok ? 'CLOSED' : !st.started ? 'PRESS START' : st.busy ? 'WELCOME' : st.raw ? 'RAW'
-      : st.test !== null ? 'TEST ' + (lights()[st.test]?.name ?? '') : st.look !== 'show' ? st.look.toUpperCase() : 'RUNNING';
+      : st.test !== null ? 'TEST ' + (lights()[st.test]?.name ?? '') : st.mo ? AUDIO.moments.find(([id]) => id === st.mo)?.[1] ?? 'MOMENT'
+      : st.look !== 'show' ? st.look.toUpperCase() : st.say ? 'CALLING' : 'RUNNING';
     $('#s-dmx').textContent = !ok ? '-' : (NAMES[st.dmx] ?? st.dmx) + (st.err && !['pro', 'open'].includes(st.dmx) ? ': ' + st.err : '');
     $('#s-pic').textContent = !ok ? '-' : st.ext === false ? 'NO PROJECTOR' : st.full ? 'FULL SCREEN' : 'WINDOW';
     $('#s-count').textContent = ok ? st.count : '-';
+    $('#s-trig').textContent = !ok ? '-' : st.trig === 'ON' ? st.hits + (st.hits === 1 ? ' HIT' : ' HITS') : st.trig;
     document.querySelectorAll('[data-look]').forEach((b) => b.classList.toggle('on', !!ok && !st.raw && st.test === null && st.look === b.dataset.look));
     cells.forEach((c, j) => {
       const v = ok && st.view[j];
@@ -714,6 +1129,7 @@ function panel() {
       c.classList.toggle('on', !!ok && st.test === j);
     });
     rawBtn.classList.toggle('on', !!ok && st.raw);
+    moBtns.forEach(([id, b]) => b.classList.toggle('on', !!ok && st.mo === id));
   }
   bus.onmessage = ({ data: m }) => { if (m.t === 'state') { st = m; seen = Date.now(); live(); } };
   send({ t: 'hello' });
