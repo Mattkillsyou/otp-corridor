@@ -40,6 +40,7 @@ body.nbc #take, body.nbc #say { display: none; } /* the NBC show's voice is soun
 #tools { position: fixed; left: 16px; top: 16px; display: flex; gap: 8px; }
 body.full #tools { display: none; }
 body.full { cursor: none; }
+body.kiosk #gate .btn { visibility: hidden; } /* a kiosk shows black, not LOADING or START, on the fog */
 
 /* ---------------------------------------------------------------- the control panel */
 .page { max-width: 880px; margin: 0 auto; padding: 40px 16px 64px; }
@@ -182,6 +183,10 @@ const BUILD = '__BUILD__';
 // show with different voice over and curtain video"): OTP's doorway film loops on the fog screen and the voice actor's
 // lines play as sound alone. Its own pages, worker and channel; the settings (lights, picture, sound) are shared.
 const SHOW = '__SHOW__', NBC = SHOW === 'nbc';
+// ?kiosk: a computer with no one at it (the Raspberry Pi by the tunnel, Matt 11 Dec: "i would prefer to run it headless,
+// and it boots on power on", "i want to be able to update the show"): the projector page starts itself (Chromium's
+// autoplay flag), shows no buttons or pointer, never opens the panel, and moves onto a new build by itself
+const KIOSK = new URLSearchParams(location.search).has('kiosk');
 const STORE = 'otp-show';
 const bus = new BroadcastChannel('otp-' + SHOW);
 if (NBC) {
@@ -279,6 +284,7 @@ else projector();
 // ================================================================ the projector window: picture, sound, lights
 function projector() {
   document.body.classList.add('out');
+  if (KIOSK) document.body.classList.add('full', 'kiosk');
   $('#stage').hidden = false;
   const SPACING = 3.048; // the Optis stand 10 ft apart
   const DARK = 3; // seconds of ember between chase runs
@@ -544,7 +550,7 @@ function projector() {
       go.disabled = false;
       go.textContent = 'START';
     })
-    .catch(() => { go.textContent = 'NO MEDIA'; });
+    .catch(() => { go.textContent = 'NO MEDIA'; if (KIOSK) setTimeout(() => location.reload(), 15e3); }); // a kiosk tries again
   function applyPic() {
     const p = cfg.pic, s = document.documentElement.style;
     s.setProperty('--size', p.size);
@@ -819,7 +825,7 @@ function projector() {
     started = true;
     $('#gate').hidden = true;
     $('#tools').hidden = false;
-    if (click) openPanel();
+    if (click && !KIOSK) openPanel();
     try { await sound(); } catch { /* the lights and the picture run without it */ }
     idle.play().catch(() => {});
     cue(false);
@@ -875,7 +881,7 @@ function projector() {
   go.addEventListener('click', () => start(true));
   $('#full').addEventListener('click', fullScreen);
   $('#openpanel').addEventListener('click', openPanel);
-  document.addEventListener('fullscreenchange', () => document.body.classList.toggle('full', !!document.fullscreenElement));
+  document.addEventListener('fullscreenchange', () => document.body.classList.toggle('full', KIOSK || !!document.fullscreenElement));
   let ext = !!screen.isExtended;
   screen.addEventListener?.('change', () => {
     if (ext && !screen.isExtended && document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -883,19 +889,26 @@ function projector() {
   });
   // a deploy while the page waits for START: reload once the new build's worker takes over, so its clips play
   const hadWorker = !!navigator.serviceWorker?.controller;
-  navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadWorker && !started) location.reload(); });
+  // A kiosk asks for a new build every 5 minutes; its worker takes over once it holds every file, and the page reloads
+  // onto it in the dark after a run of the chase, never under a voice or a moment (on its first ever visit, the first
+  // worker taking over brings one such reload too)
+  let update = false;
+  navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadWorker && !started) location.reload(); else if (KIOSK && started) update = true; });
+  if (KIOSK) setInterval(() => navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}), 5 * 60e3);
   addEventListener('keydown', (e) => {
     if (!matKey(e)) return;
     if (!started) start(true).then(welcome);
     else welcome();
   });
   document.addEventListener('visibilitychange', () => { if (started && document.visibilityState === 'visible') navigator.wakeLock?.request('screen').catch(() => {}); });
-  addEventListener('storage', (e) => {
-    if (e.key !== STORE) return;
+  // new settings from the panel (a storage event), or from this page itself through the channel ({t: 'cfg'}: a kiosk's
+  // settings set over remote debugging, where no other page writes them)
+  const reload = () => {
     cfg = load(); applyPic(); route(); cue(false);
     if ((!cfg.calls && pend?.how === 'call') || (!cfg.leadIns && pend)) pend = null;
     if (started) nextAuto = Math.min(nextAuto, now() + 1.4 * cfg.every); // a shorter EVERY counts from now (START sets the first wait)
-  });
+  };
+  addEventListener('storage', (e) => { if (e.key === STORE) reload(); });
   bus.onmessage = async ({ data: m }) => {
     if (m.t === 'welcome') welcome();
     else if (m.t === 'moment') { // with LEAD-INS his lead-in first (m.bare: the effect alone, now)
@@ -910,6 +923,7 @@ function projector() {
     else if (m.t === 'connect') { cfg = load(); await dropDmx(); connectDmx(); }
     else if (m.t === 'trigger') { cfg = load(); await dropTrig(); connectTrig(); }
     else if (m.t === 'hello') post();
+    else if (m.t === 'cfg') reload();
   };
   const post = () => bus.postMessage({
     t: 'state', build: BUILD, started, busy, count, look: show.look, test: show.test, raw: !!show.raw, mo: (mo && mo.cut === Infinity ? mo.id : null) ?? ln?.moment ?? pend?.moment ?? null, say: ln?.id ?? null, track: playing,
@@ -937,6 +951,7 @@ function projector() {
     if (cfg.auto && started && show.look === 'show' && show.test === null && !show.raw && !busy && !mo && !ln && !pend && t >= nextAuto && t >= readyAt + 5
       && (cfg.leadIns || inGap())) auto();
     lines(t, dt);
+    if (update && started && !busy && !ln && !pend && !mo && show.look === 'show' && inGap()) { update = false; location.reload(); }
     dip = held ? Math.min(1, dip + dt / 0.5) : Math.max(0, dip - dt / (busy ? 0.6 : 3));
     momentFrame();
     // the music fades out over 0.6 s as a moment starts and back in over 2 s once its sound has died away (Matt, 10 Dec:
