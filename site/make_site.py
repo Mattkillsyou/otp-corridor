@@ -4,6 +4,7 @@
 #   face.html      -> public/face/index.html, the show player
 #   lights.html    -> public/lights/index.html, the bulb-can lighting plan for the build crew (not linked)
 #   show.html      -> public/show/index.html and public/show/panel/index.html, the tunnel show on the iMac (not linked)
+#                  -> public/nbc/index.html and public/nbc/panel/index.html, the NBC show (its copy, not linked)
 # The previz drops everything between <!--plan--> and <!--/plan--> and uncomments the <!--previz ... previz--> block.
 # It is also written to previz.html, the claude.ai copy. Each site page is wrapped in a full document (the artifact
 # gets its document from claude.ai). Run data/inject.py first so face.html carries Timecrow's clips. The clips are
@@ -92,13 +93,37 @@ files = json.dumps(['/show/', '/show/panel/', '/media/welcome-idle.mp4', '/media
 (pub / 'robots.txt').write_text('User-agent: *\nDisallow: /\n', encoding='utf-8')
 # the tunnel show: /show/ the projector window, /show/panel/ its control panel (one page, two paths), and the service
 # worker that keeps both running offline; the build stamp names the worker's cache, so each build refreshes it
-show = doc((src / 'show.html').read_text(encoding='utf-8').replace('__BUILD__', stamp).replace('__FILES__', files)
-           .replace('__AUDIO__', json.dumps(audio, separators=(',', ':'))))
-(pub / 'show' / 'panel').mkdir(parents=True, exist_ok=True)
-(pub / 'show' / 'index.html').write_text(show, encoding='utf-8')
-(pub / 'show' / 'panel' / 'index.html').write_text(show, encoding='utf-8')
+def show_pages(name, files, audio):
+    page = doc((src / 'show.html').read_text(encoding='utf-8').replace('__BUILD__', stamp).replace('__SHOW__', name)
+               .replace('__FILES__', files).replace('__AUDIO__', json.dumps(audio, separators=(',', ':'))))
+    (pub / name / 'panel').mkdir(parents=True, exist_ok=True)
+    (pub / name / 'index.html').write_text(page, encoding='utf-8')
+    (pub / name / 'panel' / 'index.html').write_text(page, encoding='utf-8')
+    (pub / name / 'sw.js').write_text((src / 'show-sw.js').read_text(encoding='utf-8').replace('otp-show-', f'otp-{name}-')
+                                      .replace('__BUILD__', stamp).replace('__FILES__', files), encoding='utf-8')
+
+
+show_pages('show', files, audio)
+# the NBC show, /nbc/ and /nbc/panel/ (Matt, 11 Dec): the same page with OTP's doorway film (data/nbc/doorway.mp4, a
+# loop cut from refs/otp/doorway-otp.mp4; data/nbc/ stays out of git) in Timecrow's place, and the voice actor's
+# welcome and lines (data/nbc/welcome.mp3 and lines/<id>.mp3, measured into data/nbc/audio.json by
+# `tools/audio_prep.py nbc`) in place of his. Built only where the film is.
+nbc = src / 'data' / 'nbc'
+shutil.rmtree(pub / 'nbc', ignore_errors=True)
+for old in ('nbc-doorway.mp4', 'nbc-welcome.mp3'):
+    (pub / 'media' / old).unlink(missing_ok=True)
+if (nbc / 'doorway.mp4').exists():
+    vo = json.loads((nbc / 'audio.json').read_text(encoding='utf-8')) if (nbc / 'audio.json').exists() else {}
+    nbc_audio = {**audio, 'take': vo.get('take'), 'lines': vo.get('lines', [])}
+    nbc_media = [('doorway.mp4', 'nbc-doorway.mp4')] + ([('welcome.mp3', 'nbc-welcome.mp3')] if nbc_audio['take'] else [])
+    for name, at in nbc_media:
+        os.link(nbc / name, pub / 'media' / at)
+    (pub / 'lines' / stamp / 'nbc').mkdir()
+    for lid, *_ in nbc_audio['lines']:
+        os.link(nbc / 'lines' / f'{lid}.mp3', pub / 'lines' / stamp / 'nbc' / f'{lid}.mp3')
+    show_pages('nbc', json.dumps(['/nbc/', '/nbc/panel/'] + [f'/media/{at}' for _, at in nbc_media] + [f'/{at}/{n}.mp3' for _, at, n in sounds]
+                                 + [f'/lines/{stamp}/nbc/{lid}.mp3' for lid, *_ in nbc_audio['lines']]), nbc_audio)
 (pub / 'trigger.ino').write_bytes((src / 'trigger' / 'trigger.ino').read_bytes())  # the Arduino sketch, to flash from any computer
-(pub / 'show' / 'sw.js').write_text((src / 'show-sw.js').read_text(encoding='utf-8').replace('__BUILD__', stamp).replace('__FILES__', files), encoding='utf-8')
 (pub / 'chase').mkdir(exist_ok=True)
 (pub / 'chase' / 'chase.ino').write_bytes((src / 'chase' / 'chase.ino').read_bytes())
 for p in sorted(pub.rglob('*')):

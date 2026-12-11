@@ -5,7 +5,8 @@
 <style>
 /* The tunnel show, in Chrome on the iMac. /show/ is the projector window: Timecrow on the fog screen, the sound, and
    the 13 DMX lights through a USB DMX box (Web Serial). /show/panel/ is its control panel on the iMac's own screen;
-   the two talk over a BroadcastChannel and share their settings in localStorage. One file builds both pages. */
+   the two talk over a BroadcastChannel and share their settings in localStorage. One file builds both pages, and the
+   NBC show's two (/nbc/, /nbc/panel/): the same show with OTP's doorway film in Timecrow's place and a voice actor. */
 :root {
   --ground: #000000; --raised: #0D0D0D; --field: #0A0A0A; --phosphor: #FFFFFF; --ink: #E6E6E6;
   --body: #C9C9C9; --muted: #7A7A7A; --rule: #3A3A3A; --rule-strong: #727272;
@@ -33,6 +34,7 @@ body.turned #pic { height: calc(var(--size) * 100vw); }
 #pic video { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--ground); }
 #take, #say { opacity: 0; transition: opacity 0.2s linear; }
 #take.on, #say.on { opacity: 1; }
+body.nbc #take, body.nbc #say { display: none; } /* the NBC show's voice is sound alone, over the doorway film */
 #gate { position: fixed; inset: 0; display: grid; place-content: center; background: var(--ground); }
 #go { min-height: 64px; padding: 0 48px; font-size: 18px; letter-spacing: 0.02em; }
 #tools { position: fixed; left: 16px; top: 16px; display: flex; gap: 8px; }
@@ -176,8 +178,18 @@ input[type=text] { width: 100%; margin-top: 8px; font-family: ui-monospace, Menl
 const $ = (s) => document.querySelector(s);
 const PANEL = /\/panel\/?$/.test(location.pathname);
 const BUILD = '__BUILD__';
+// 'show': Timecrow's show; 'nbc': its copy (Matt, 11 Dec: "make this NBC show not timecrow show a copy of the timecrow
+// show with different voice over and curtain video"): OTP's doorway film loops on the fog screen and the voice actor's
+// lines play as sound alone. Its own pages, worker and channel; the settings (lights, picture, sound) are shared.
+const SHOW = '__SHOW__', NBC = SHOW === 'nbc';
 const STORE = 'otp-show';
-const bus = new BroadcastChannel('otp-show');
+const bus = new BroadcastChannel('otp-' + SHOW);
+if (NBC) {
+  document.body.classList.add('nbc');
+  document.title = 'NBC Show';
+  $('.wordmark').textContent = 'NBC SHOW';
+  $('#idle').setAttribute('aria-label', 'The doorway');
+}
 // every file the show needs offline, and its music and sound effects from data/audio.json (make_site.py fills both in):
 // tracks [id, name]; moments [id, name, seconds, loudness 50 times a second (0-99), onsets (s)]; ticks [id];
 // take [seconds, loudness 50 times a second]: Timecrow's welcome line, which the portal follows; lines [id, frames, end]:
@@ -240,7 +252,7 @@ const lights = () => [
   ...cfg.opti.addr.map((addr, i) => ({ name: 'O' + (i + 1), addr, mode: cfg.opti.mode, role: 'opti', i })),
   ...cfg.par.addr.map((addr, i) => ({ name: 'P' + (i + 1), addr, mode: cfg.par.mode, role: 'ring', i })),
 ];
-navigator.serviceWorker?.register('/show/sw.js', { scope: '/show/' }).catch(() => {});
+navigator.serviceWorker?.register('/' + SHOW + '/sw.js', { scope: '/' + SHOW + '/' }).catch(() => {});
 const offline = async () => {
   try { return (await Promise.all(FILES.map((u) => caches.match(u)))).every(Boolean); } catch { return false; }
 };
@@ -271,7 +283,7 @@ function projector() {
   const SPACING = 3.048; // the Optis stand 10 ft apart
   const DARK = 3; // seconds of ember between chase runs
   const COOL = 3; // seconds after a welcome before the mat counts again
-  const BOO_AT = 32 / 24; // take frame 32, the BOO
+  const BOO_AT = NBC ? Infinity : 32 / 24; // take frame 32, the BOO (none in the NBC show)
   const LEAD = 0.04; // a DMX frame reaches the lights about this long after it is worked out
   const BELL_NOTES = [416.6, 1112.4, 2049, 3173.8]; // Hz, the bell's strongest partials (bell.mp3)
   const idle = $('#idle'), take = $('#take'), say = $('#say'), music = new Audio();
@@ -509,7 +521,7 @@ function projector() {
   // his lines, extras like the music: one that will not load is never planned
   const LINE = Object.fromEntries((AUDIO.lines ?? []).map(([id, frames, end]) => [id, { frames, end }]));
   const clips = {};
-  const sayings = Promise.allSettled(Object.keys(LINE).map((id) => blob('/lines/' + BUILD + '/' + id + '.mp4').then((u) => [id, u])));
+  const sayings = Promise.allSettled(Object.keys(LINE).map((id) => blob('/lines/' + BUILD + (NBC ? '/nbc/' + id + '.mp3' : '/' + id + '.mp4')).then((u) => [id, u])));
   // the backing track: the one picked, on a loop, or ALL of them in turn
   function cue(next) {
     const ids = AUDIO.tracks.map(([id]) => id).filter((id) => tracks[id]);
@@ -521,10 +533,11 @@ function projector() {
     if (started) music.play().catch(() => {});
   }
   music.addEventListener('ended', () => cue(true));
-  const media = Promise.all([blob('/media/welcome-idle.mp4'), blob('/media/welcome-take.mp4')])
+  // the NBC show: the doorway film, and its welcome once the voice actor's recording is in (until then WELCOME rests)
+  const media = Promise.all(NBC ? [blob('/media/nbc-doorway.mp4'), AUDIO.take && blob('/media/nbc-welcome.mp3')] : [blob('/media/welcome-idle.mp4'), blob('/media/welcome-take.mp4')])
     .then(async ([a, b]) => {
       idle.src = a;
-      take.src = b;
+      if (b) take.src = b;
       (await songs).forEach((r, k) => { if (r.status === 'fulfilled') tracks[AUDIO.tracks[k][0]] = r.value; });
       (await sayings).forEach((r) => { if (r.status === 'fulfilled') clips[r.value[0]] = r.value[1]; });
       cue(false);
@@ -752,13 +765,13 @@ function projector() {
     pend = null;
     if (!ln) return;
     say.pause();
-    if (!busy) idleT = idle.currentTime = (Math.floor(say.currentTime * 24) % 96) / 24;
+    if (!busy && !NBC) idleT = idle.currentTime = (Math.floor(say.currentTime * 24) % 96) / 24; // the doorway film runs on
     say.classList.remove('on');
     ln = null;
   }
   say.addEventListener('ended', () => {
     if (!ln) return;
-    idleT = idle.currentTime = (LINE[ln.id].frames % 96) / 24;
+    if (!NBC) idleT = idle.currentTime = (LINE[ln.id].frames % 96) / 24;
     say.classList.remove('on');
     nextCall = Math.max(nextCall, now() + (ln.moment ? 20 : cfg.callEvery * (0.6 + 0.8 * Math.random())));
     ln = null;
@@ -772,12 +785,12 @@ function projector() {
     if (id) plan(id, 'call');
     else nextCall = Infinity;
   }
-  // each beat: a waiting line starts on the idle's loop point; a lead-in fires its moment on cue
+  // each beat: a waiting line starts on the idle's loop point (in the NBC show at once); a lead-in fires its moment on cue
   function lines(t, dt) {
     const it = idle.currentTime, round = it < idleT - 2;
     idleT = it;
     const late = pend && t - pend.since > (pend.how === 'auto' ? 30 : 5); // no loop point comes while a hidden page pauses the idle
-    if (pend && !ln && !busy && (late || (round && (pend.how !== 'auto' || [0, 0.3].every((e) => gapAt(LINE[pend.id].end - INTRO - 0.2 + e)))))) speak(); // fire() in the dark
+    if (pend && !ln && !busy && (late || ((round || NBC) && (pend.how !== 'auto' || [0, 0.3].every((e) => gapAt(LINE[pend.id].end - INTRO - 0.2 + e)))))) speak(); // fire() in the dark
     if (ln?.moment && !ln.fired && say.currentTime >= ln.fireAt) { ln.fired = true; fire(ln.moment); }
     if (ln && t - ln.wall > 30) hush(); // a clip that never ended
     talk = ln ? Math.min(1, talk + dt / 0.3) : Math.max(0, talk - dt / 0.3);
@@ -797,7 +810,7 @@ function projector() {
     } catch { return false; }
   }
   let panelWin = null;
-  const openPanel = () => { panelWin = window.open('/show/panel/', 'otp-panel', 'popup,width=960,height=900') || panelWin; };
+  const openPanel = () => { panelWin = window.open('/' + SHOW + '/panel/', 'otp-panel', 'popup,width=960,height=900') || panelWin; };
   async function start(click) {
     if (started) return;
     await media;
@@ -815,7 +828,7 @@ function projector() {
     navigator.wakeLock?.request('screen').catch(() => {});
   }
   function welcome() {
-    if (!started || busy || now() < readyAt) return;
+    if (!started || busy || now() < readyAt || !take.src) return;
     busy = true;
     busySince = now();
     count++;
@@ -839,7 +852,7 @@ function projector() {
   const RESUME = (() => { const e = AUDIO.take?.[1] ?? []; let i = e.length - 1; while (i > 0 && e[i] < 12) i--; return i > 0 ? (i + 1) / 50 + 0.05 : Infinity; })();
   // the welcome ends on the loop's first drawing: restart the loop there and let the welcome fade off it
   function ended() {
-    idle.currentTime = 0;
+    if (!NBC) idle.currentTime = 0;
     idle.play().catch(() => {});
     take.classList.remove('on');
     busy = false;
@@ -995,7 +1008,7 @@ function panel() {
   $('#speeds').replaceWith(pick('speed', [[2, 'SLOW'], [3, '3 M/S'], [4, 'FAST']]));
   $('#f-chase').append(fader('speed', 'SPEED', 1, 8, 0.1, (v) => v.toFixed(1) + ' m/s'));
   $('#f-levels').append(fader('master', 'MASTER', 0, 1, 0.01), fader('chase', 'CHASE', 0, 1, 0.01), fader('ember', 'EMBER', 0, 0.5, 0.01),
-    fader('ring', 'PORTAL', 0, 1, 0.01), labelled('BOO FLASH', pick('boo', [[true, 'ON'], [false, 'OFF']])));
+    fader('ring', 'PORTAL', 0, 1, 0.01), NBC ? '' : labelled('BOO FLASH', pick('boo', [[true, 'ON'], [false, 'OFF']])));
   const swatch = (path, name) => {
     const input = h('input', { type: 'color' });
     input.addEventListener('input', () => set(path, input.value));
@@ -1008,9 +1021,9 @@ function panel() {
     labelled('OPTI COLOUR', h('div', { className: 'row sws' }, ...cfg.opti.addr.map((_, i) => swatch(`color.opti.${i}`, 'O' + (i + 1))))),
     labelled('PORTAL COLOUR', h('div', { className: 'row sws' }, ...cfg.color.ring.map((_, i) => swatch(`color.ring.${i}`, String(i + 1))), reset)));
   const SIDES = [['L', 'LEFT'], ['R', 'RIGHT'], ['B', 'BOTH']];
-  $('#f-sound').append(fader('music', 'MUSIC', 0, 1, 0.01), fader('line', 'TIMECROW', 0, 1, 0.01), fader('sfx', 'EFFECTS', 0, 1, 0.01),
-    fader('tick', 'BELL', 0, 1, 0.01), fader('hum', 'PORTAL SOUND', 0, 1, 0.01), fader('duck', 'MUSIC UNDER HIM', 0, 1, 0.01),
-    labelled('MUSIC OUT', pick('musicOut', SIDES)), labelled('TIMECROW OUT', pick('lineOut', SIDES)), labelled('EFFECTS OUT', pick('sfxOut', SIDES)));
+  $('#f-sound').append(fader('music', 'MUSIC', 0, 1, 0.01), fader('line', NBC ? 'VOICE' : 'TIMECROW', 0, 1, 0.01), fader('sfx', 'EFFECTS', 0, 1, 0.01),
+    fader('tick', 'BELL', 0, 1, 0.01), fader('hum', 'PORTAL SOUND', 0, 1, 0.01), fader('duck', NBC ? 'MUSIC UNDER VOICE' : 'MUSIC UNDER HIM', 0, 1, 0.01),
+    labelled('MUSIC OUT', pick('musicOut', SIDES)), labelled(NBC ? 'VOICE OUT' : 'TIMECROW OUT', pick('lineOut', SIDES)), labelled('EFFECTS OUT', pick('sfxOut', SIDES)));
 
   // ---------------------------------------------------------------- moments and music
   const moBtns = AUDIO.moments.map(([id, name]) => {

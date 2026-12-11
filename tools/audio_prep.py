@@ -246,8 +246,29 @@ def lines(audio):
         print(f'{mp4.stem:10} {int(n) / 24:5.2f} s  last word ends {LINE_AT + end:5.2f} s')
 
 
+# The NBC show's voice: the voice actor's recording, cut to data/nbc/welcome.mp3 and data/nbc/lines/<id>.mp3 (a
+# moment's id for its lead-in, any other id a call). data/nbc/audio.json: take [s, loudness 50 times a second] and
+# lines [id, frames at 24 fps, end], end where the last word ends (the last 20 ms within 31.6 dB of the loudest, as the
+# show's RESUME reads the take). `python tools/audio_prep.py nbc` redoes only these.
+def nbc():
+    d, out = DATA / 'nbc', {'lines': []}
+    if (d / 'welcome.mp3').exists():
+        x = pcm(d / 'welcome.mp3')
+        out['take'] = [round(len(x) / SR, 2), envelope(x)]
+        print(f'welcome    {len(x) / SR:5.2f} s')
+    for mp3 in sorted((d / 'lines').glob('*.mp3')):
+        x = pcm(mp3)
+        e = envelope(x)
+        end = (max(i for i, v in enumerate(e) if v >= 12) + 1) / 50
+        out['lines'].append([mp3.stem, round(len(x) / SR * 24), round(end, 3)])
+        print(f'{mp3.stem:10} {len(x) / SR:5.2f} s  last word ends {end:5.2f} s')
+    (d / 'audio.json').write_text(json.dumps(out, separators=(',', ':')), encoding='utf-8')
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['lines']:
+    if sys.argv[1:] == ['nbc']:
+        nbc()
+    elif sys.argv[1:] == ['lines']:
         audio = json.loads((DATA / 'audio.json').read_text(encoding='utf-8'))
         lines(audio)
         (DATA / 'audio.json').write_text(json.dumps(audio, separators=(',', ':')), encoding='utf-8')
