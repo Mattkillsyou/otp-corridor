@@ -27,7 +27,9 @@ done
 
 while :; do
   URL=$(cat "$OTP/url")
-  # a power cut leaves Chromium marked as crashed: marked clean, it opens no "Restore pages?" bubble
+  # a power cut leaves Chromium marked as crashed and its profile locked: marked clean and unlocked, it starts with no
+  # "Restore pages?" bubble
+  rm -f "$PROFILE"/Singleton*
   sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PROFILE/Default/Preferences" 2>/dev/null
   "$BROWSER" --kiosk --user-data-dir="$PROFILE" --ozone-platform=wayland \
     --autoplay-policy=no-user-gesture-required --noerrdialogs --disable-infobars --no-first-run --no-default-browser-check \

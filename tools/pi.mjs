@@ -2,7 +2,7 @@
 // Pi Imager), and the Pi's Chromium remote debugging (port 9222 on the Pi, through an SSH tunnel) to read the show's
 // page and change its settings the way the panel does.
 //   node tools/pi.mjs install [url]            copy pi/ to the Pi, run setup.sh there, restart the Pi
-//   node tools/pi.mjs status                   the page (build, DMX, picture, dropped frames, decoder) and the Pi
+//   node tools/pi.mjs status                   the page (build, DMX, picture, dropped frames, decoders) and the Pi
 //   node tools/pi.mjs set pic.turn=90 box=open  settings (numbers, true/false, null, JSON or words)
 //   node tools/pi.mjs send '{"t":"welcome"}'   a message to the show, as the panel sends them
 //   node tools/pi.mjs reload | shot <file.jpg> | url <address> | audio jack|hdmi|usb | restart | ssh <command>
@@ -64,6 +64,7 @@ async function page() {
 const value = (v) => (/^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v === 'null' ? null : /^[[{]/.test(v) ? JSON.parse(v) : v);
 
 if (cmd === 'install') {
+  if (!/^ok/.test(sh('sudo -n true && echo ok', { ok: true }))) throw new Error('sudo on the Pi asks for a password: the user Imager made needs passwordless sudo');
   // each file over SSH with Unix line ends (a checkout on Windows may carry CRLF, which bash will not run)
   sh('rm -rf ~/otp-setup && mkdir -p ~/otp-setup');
   for (const f of readdirSync(PI)) sh(`cat > ~/otp-setup/${f}`, { input: readFileSync(join(PI, f), 'utf8').replace(/\r\n/g, '\n') });
@@ -102,9 +103,11 @@ if (cmd === 'install') {
           cfg: { pic: cfg.pic, box: cfg.box, port: cfg.port, master: cfg.master, music: cfg.music, line: cfg.line, sfx: cfg.sfx } };
       })()`);
       await sleep(500);
-      const props = {};
-      for (const e of p.events) if (e.method === 'Media.playerPropertiesChanged') for (const { name, value } of e.params.properties) if (/Decoder|kVideo/.test(name)) props[name] = value;
-      console.log(JSON.stringify({ ...st, decoder: props }, null, 1));
+      // each clip's decoder: the Pi 4 decodes two clips at once in hardware, a third falls to the CPU (FFmpegVideoDecoder)
+      const players = {};
+      for (const e of p.events) if (e.method === 'Media.playerPropertiesChanged') for (const { name, value } of e.params.properties)
+        if (name === 'kVideoDecoderName' || name === 'kIsPlatformVideoDecoder') (players[e.params.playerId] ??= {})[name === 'kVideoDecoderName' ? 'decoder' : 'hardware'] = value;
+      console.log(JSON.stringify({ ...st, decoders: Object.values(players) }, null, 1));
       if (!process.env.PI_CDP) console.log(sh(`vcgencmd measure_temp; vcgencmd get_throttled; uptime; free -m | sed -n 1,2p; top -bn1 -o %CPU | sed -n 7,12p`, { ok: true }));
     } else if (cmd === 'set') {
       const pairs = args.map((a) => { const i = a.indexOf('='); return [a.slice(0, i), value(a.slice(i + 1))]; });

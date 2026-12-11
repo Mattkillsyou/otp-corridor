@@ -15,11 +15,11 @@ URL=${1:-$(cat "$OTP/url" 2>/dev/null || echo 'https://otp-corridor.mattbrownthe
 . /etc/os-release
 echo "$PRETTY_NAME on $(tr -d '\0' < /proc/device-tree/model)"
 
-# the packages: cage, Chromium (the desktop image has it), the sound server (the desktop image has it) and the sensor's
+# the packages: cage, and Chromium and the sound server (the desktop image has both)
 B=chromium
 [ "$VERSION_CODENAME" = bookworm ] && B=chromium-browser
 missing=()
-for p in cage "$B" pipewire pipewire-pulse wireplumber python3-evdev python3-gpiozero curl; do
+for p in cage "$B" pipewire pipewire-pulse wireplumber curl; do
   dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
 done
 if ((${#missing[@]})); then
@@ -27,6 +27,9 @@ if ((${#missing[@]})); then
   sudo apt-get update -q
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${missing[@]}"
 fi
+
+# the DMX box (dialout), the mat (input), the screen and the sound
+sudo usermod -aG dialout,input,video,render,audio "$USER"
 
 mkdir -p "$OTP"
 install -m 755 "$HERE/kiosk.sh" "$OTP/kiosk.sh"
@@ -77,27 +80,19 @@ sudo tee /etc/NetworkManager/conf.d/otp-show.conf >/dev/null <<'EOF'
 wifi.powersave = 2
 EOF
 
-# a sensor on GPIO 17 types the mat's key (sensor.py)
-echo uinput | sudo tee /etc/modules-load.d/otp-uinput.conf >/dev/null
-sudo modprobe uinput
-sudo install -m 755 "$HERE/sensor.py" /usr/local/bin/otp-sensor
-if [ ! -f /etc/systemd/system/otp-sensor.service ]; then
-  sudo tee /etc/systemd/system/otp-sensor.service >/dev/null <<'EOF'
-[Unit]
-Description=The tunnel show's sensor: GPIO 17 types the mat's key
-After=systemd-modules-load.service
+# A sensor on the Pi's pins is a key, which the page takes as the mat (show.html, matKey): an IR break-beam receiver,
+# a pressure mat or a switch between GPIO 17 (pin 11) and GND (pin 9) types T while it is broken or pressed. For a PIR
+# (its output high while it sees someone) change active_low=1,gpio_pull=up to active_low=0,gpio_pull=down. The pins
+# take 3.3 V: never a 5 V signal (an HC-SR04's echo) straight to a pin.
+BOOT=/boot/firmware
+[ -f $BOOT/config.txt ] || BOOT=/boot
+grep -q '^dtoverlay=gpio-key,gpio=17' $BOOT/config.txt ||
+  printf '\n# the tunnel show: a sensor on GPIO 17 types T (pi/setup.sh)\ndtoverlay=gpio-key,gpio=17,active_low=1,gpio_pull=up,keycode=20,label=otp-sensor\n' | sudo tee -a $BOOT/config.txt >/dev/null
 
-[Service]
-Environment=PIN=17 ACTIVE=low
-ExecStart=/usr/bin/python3 /usr/local/bin/otp-sensor
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
+# HDMI on at 1080p even when the projector is off at power on and switched on later
+if ! grep -q 'vc4.force_hotplug' $BOOT/cmdline.txt; then
+  sudo cp $BOOT/cmdline.txt $BOOT/cmdline.txt.otp-bak
+  sudo sed -i '1 s/$/ vc4.force_hotplug=1 video=HDMI-A-1:1920x1080@60D/' $BOOT/cmdline.txt
 fi
-sudo systemctl daemon-reload
-sudo systemctl enable --now otp-sensor
 
 echo "ready: $URL (restart to start it)"
