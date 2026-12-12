@@ -164,7 +164,7 @@ try {
   check(peaks.every((p) => p.v >= Math.round(0.7 * 0.95 * 255)), `Optis flash to the chase level on their stroke (${peaks.map((p) => p.v)})`); // a frame lands up to 25 ms after the stroke
   const FLOOR = Math.round(255 * (await show.run('cfg.ember')));
   const lit3 = rec.filter((r) => r.o.filter((o) => o[3] > FLOOR).length > 2).length;
-  check(FLOOR === 26 && lows.every((l) => Math.abs(l - FLOOR) <= 1) && lit3 === 0, `the rest of the Optis at the 10 percent floor (${lows}; ${lit3} frames with three lit)`);
+  check(FLOOR === 10 && lows.every((l) => Math.abs(l - FLOOR) <= 1) && lit3 === 0, `the rest of the Optis at the 4 percent floor (${lows}; ${lit3} frames with three lit)`);
   const firstRise = (i, after) => rec.find((r, k) => k > 0 && r.t > after && r.o[i][3] > 140 && rec[k - 1].o[i][3] <= 140)?.t;
   const t0 = firstRise(0, 0);
   const rises = [0, 1, 2, 3, 4, 5].map((i) => firstRise(i, t0 - 0.05) - t0);
@@ -192,15 +192,8 @@ try {
   const even = tw.filter((r) => { const s = tops(r).sort((a, b) => b - a); return s[1] >= 0.85 * s[0]; }).length;
   check(tw.length > 20 && even >= 0.9 * tw.length, `TWIN COMETS: two heads as bright as each other (${even} of ${tw.length} frames)`);
   await show.run('otp.ring.run = 6; true');
-  const breath = await parFrames(3000);
-  check(breath.length > 5 && breath.every((r) => r.p.every((c) => c.every((v, k) => Math.abs(v - r.p[0][k]) <= 1))), 'every third run a new animation: on the seventh the whole ring breathes');
-  const gasp = breath.slice(1).map((r, k) => ({ r, q: breath[k] })).filter(({ r, q }) => tops(r)[0] < 200 && Math.abs(tops(r)[0] - tops(q)[0]) > 40);
-  const gasps = gasp.length, lag = Math.max(...breath.slice(1).map((r, k) => r.t - breath[k].t));
-  check(gasps === 0, `BREATHING: no jump between frames but the flare (${gasps}${gasps ? ': ' + gasp.map(({ r, q }) => `${tops(q)[0]} to ${tops(r)[0]} in ${((r.t - q.t) * 1000).toFixed(0)} ms`) : ''}; longest wait between frames ${(lag * 1000).toFixed(0)} ms)`);
-  await show.run('otp.ring.run = 9; true');
-  const sp = await parFrames(3000), secs = sp.at(-1).t - sp[0].t;
-  const sparks = sp.slice(1).reduce((n, r, k) => n + r.p.filter((c, i) => Math.max(...c) - Math.max(...sp[k].p[i]) > 120).length, 0) / secs / 7;
-  check(sparks > 0.3 && sparks < 6, `SPARKS: each par sparks now and then, not every frame (${sparks.toFixed(1)} a second)`);
+  const back = await parFrames(7500), dark = back.filter((r) => tops(r).filter((v) => v === 0).length >= 4).length;
+  check(back.length > 50 && dark >= 0.6 * back.length, `on the seventh run the one comet comes back and the rest of the ring is dark (${dark} of ${back.length} frames with four or more pars off)`);
   await show.run('otp.ring.run = 0; true');
 
   // ---------------------------------------------------------------- START, then a welcome from the mat
@@ -271,7 +264,7 @@ try {
   await pan.run(`document.querySelector('[data-look=show]').click()`, true);
   await sleep(300);
   f = await show.run(LAST);
-  check(f.slice(1, 4).join() === '255,158,64' && [101, 111, 121, 131, 141, 151, 161].every((a) => Math.max(f[a], f[a + 1], f[a + 2]) >= 12), `SHOW comes back (${f.slice(1, 5)} ${f.slice(101, 104)})`);
+  check(f.slice(1, 4).join() === '255,158,64' && [101, 111, 121, 131, 141, 151, 161].some((a) => Math.max(f[a], f[a + 1], f[a + 2]) >= 12), `SHOW comes back (${f.slice(1, 5)} ${f.slice(101, 104)})`);
 
   // ---------------------------------------------------------------- moments, the clock, the music
   const state = () => show.run(`new Promise((r) => { const b = new BroadcastChannel('otp-show'); b.onmessage = (e) => { if (e.data.t === 'state') { b.close(); r(e.data); } }; })`);
@@ -394,7 +387,7 @@ try {
   await pan.run(`[...document.querySelectorAll('.sw')].filter((l) => /^[1-5]$/.test(l.textContent)).forEach((l) => { const s = l.querySelector('input'); s.value = '#ff0000'; s.dispatchEvent(new Event('input')); })`);
   await sleep(300);
   let pr = await show.run(MARK).then(() => sleep(600)).then(() => show.run(FRAMES));
-  check(pr.length > 5 && pr.every((x) => x.p.every((c) => c[0] >= 13 && c[0] > 1.5 * c[1] && c[0] > 1.5 * c[2])), `picking red for the portal colours turns the portal red (${pr.at(-1)?.p[0]})`);
+  check(pr.length > 5 && pr.every((x) => x.p.some((c) => c[0] >= 13) && x.p.every((c) => c[0] >= 1.5 * c[1] && c[0] >= 1.5 * c[2])), `picking red for the portal colours turns the portal red (${pr.at(-1)?.p[0]})`);
   await pan.run(`[...document.querySelectorAll('.sws .btn')].find((b) => b.textContent === 'RESET').click()`, true);
   await sleep(300);
   check(await show.run('JSON.stringify(cfg.color) === JSON.stringify(DEFAULTS.color)'), 'RESET brings the portal colours back');
@@ -406,7 +399,7 @@ try {
   await portal(1);
   await pan.run(`(() => { const s = document.querySelector('#optis select'); s.value = 'R G B 0 0 0 D'; s.dispatchEvent(new Event('change')); })()`);
   await sleep(300);
-  for (let i = 0; i < 70; i++) { f = await show.run(LAST); if (f[7] > 0) break; await sleep(200); } // the rest are at 0: wait for O1's stroke
+  for (let i = 0; i < 70; i++) { f = await show.run(LAST); if (f[7] > 20) break; await sleep(200); } // the rest are at their floor: wait for O1's stroke
   check(f[4] === 0 && f[5] === 0 && f[6] === 0 && f[7] >= 20, `Optis in 7-ch mode get macro, strobe and mode at 0 and the dimmer on 7 (${f.slice(1, 8)})`);
   const clash = await pan.run(`document.querySelectorAll('#optis .clash').length`);
   check(clash === 0, 'no address clash with 7-ch Optis 10 apart');
@@ -505,7 +498,8 @@ try {
 
   // ---------------------------------------------------------------- a bare Open DMX cable
   const open = await openPage(`${site}/show/`, true);
-  await sleep(3000);
+  for (let i = 0; i < 50 && (await open.run('window.otp?.dmx.kind')) !== 'open'; i++) await sleep(200); // the box's silence takes a moment to read on a busy PC
+  await sleep(1500);
   check(await open.run('otp.dmx.kind') === 'open', 'no reply: Open DMX mode');
   const o = await open.run(`(() => { const w = __fake.writes.filter((x) => x.b.length === 513); const s = __fake.sig; return { frames: w.length, start: w.at(-1)?.b[0], breaks: s.filter((x) => x.break).length, opts: __fake.port.opts }; })()`);
   check(o.frames > 20 && o.start === 0 && o.breaks >= o.frames - 1, `513-byte frames, each after a break (${JSON.stringify(o)})`);

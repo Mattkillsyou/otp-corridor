@@ -222,7 +222,7 @@ const DEFAULTS = {
   // the curtain, another make that takes R G B; the other five take 7-CH DIM R G B + 3, which the Pi keeps saved
   // (12 Dec 2026, Matt's video of the test pattern: those five lit red where the two lit red and green)
   par: { mode: 'R G B', modes: ['', 'R G B', 'R G B', '', '', '', ''], addr: [101, 111, 121, 131, 141, 151, 161] },
-  speed: 3, master: 1, chase: 0.7, ember: 0.1, ring: 1, boo: true,
+  speed: 3, master: 1, chase: 0.7, ember: 0.04, ring: 1, boo: true,
   music: 0.7, line: 1, duck: 0.5, musicOut: 'B', lineOut: 'B',
   sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 3, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
   pic: { size: 0.95, x: 0, y: 0, mirror: false, turn: 0 },
@@ -311,8 +311,9 @@ function projector() {
 
   // ---------------------------------------------------------------- the look, 40 times a second
   // SHOW: the midnight clock strikes and lights the six Optis one at a time from the Tree Door (Matt, 10 Dec: "one light
-  // at a time"), the rest at EMBER, 10 percent (Matt, 12 Dec: "the lights should stay at 10 percent brightness on
-  // default mode and then the large moving light"), each flashing gold on its stroke and holding until the next takes
+  // at a time"), the rest at EMBER, 4 percent (Matt, 12 Dec: "the lights should stay at 10 percent brightness on
+  // default mode and then the large moving light", then at the tunnel: "the always on lights in the chase sequence
+  // needs to be dimmer"), each flashing gold on its stroke and holding until the next takes
   // over, then the portal flares on a seventh stroke and the next stroke sets off from the Tree Door again. The portal ring
   // at the end is a piece of its own (portal() below), with a sound of its own (setGains). When Timecrow comes on, time stops: the pulse and the clock halt, the hall sinks to the
   // ember, the portal moves with his voice, and his BOO flashes the whole tunnel white; on his last word time starts
@@ -332,7 +333,7 @@ function projector() {
     if (!held && now() >= holdUntil) cycle = (cycle + dt / C) % 1; // a restart waits at the end of a run, the hall at its floor
     const p = cycle * C, p0 = c0 * C;
     if (p0 < 6 * T && p >= 6 * T) { // the pulse reaches the portal: a run done, for AUTO's count
-      runs++;
+      runs++; ring.flareAt = now();
       if (!(mo && moA >= 1)) { ring.from = ring.shown; ring.fade = 0; ring.run++; } // the portal changes under the flare, never under a moment that hides it
     }
     for (let k = 0; k < 7; k++) if (k !== lastTick && (p0 <= p ? p0 < k * T && k * T <= p : k * T > p0 || k * T <= p)) { lastTick = k; tick(); } // a slower speed can move a step back past the pulse: it ticks once
@@ -352,33 +353,28 @@ function projector() {
     });
   }
   // The portal: seven small pars in a ring. It gathers while the pulse comes down the hall (q climbs from 0 at the door
-  // to 1 at the end), flares as the pulse reaches it and settles in the ember. Each flare brings the next of its colours
-  // and every third one the next animation: a comet round the ring, two comets, the whole ring breathing, or sparks;
-  // each turns, breathes or sparks faster as it gathers. Under Timecrow it moves with his voice instead.
-  const STYLES = ['comet', 'twin', 'breath', 'sparks'];
-  const ring = { run: 0, spin: 0, voice: 0, sparks: 0, fade: 1, from: null, shown: null, lit: [] };
+  // to 1 at the end), flares as the pulse reaches it and fades out. Each flare brings the next of its colours and every
+  // third one the next spiral, a comet round the ring or two, turning faster as it gathers; the rest of the ring stays
+  // dark (Matt, 12 Dec: "the portal animation needs to have the spiral effect without all the lights being always on").
+  // Under Timecrow it moves with his voice instead.
+  const STYLES = ['comet', 'twin'];
+  const ring = { run: 0, spin: 0, voice: 0, fade: 1, from: null, shown: null, flareAt: -Infinity };
   function portal(p, arrive, C, dt, tt) {
-    const q = p < arrive ? p / arrive : Math.max(0, 1 - (p - arrive) / (C - arrive)), flare = p < arrive ? 0 : Math.exp(-(p - arrive) / 0.45);
+    // the flare fades by the clock, on through the next run's start a step after it
+    const q = p < arrive ? p / arrive : Math.max(0, 1 - (p - arrive) / (C - arrive)), flare = Math.exp(-(now() - ring.flareAt) / 0.45);
     ring.spin = (ring.spin + dt * (held ? 0.15 : 0.3 + 1.5 * q + 3 * flare)) % 1;
-    ring.sparks += dt * (held ? 0.5 : 2 + 6 * q + 10 * flare); // each par may spark as its clock passes a whole number
     ring.fade = Math.min(1, ring.fade + dt / 0.8);
     const RING = cfg.color.ring.map(lin), to = RING[ring.run % RING.length], style = STYLES[Math.floor(ring.run / 3) % STYLES.length];
     const k = ring.fade * ring.fade * (3 - 2 * ring.fade), rgb = ring.from && k < 1 ? to.map((c, n) => ring.from[n] + (c - ring.from[n]) * k) : to;
     ring.shown = rgb;
-    // breathing: in and out every four steps while the pulse comes, out as it arrives, then one slow breath in through the ember
-    const breath = p < arrive ? 0.5 + 0.5 * Math.cos((3 * Math.PI * p) / arrive) : 0.5 - 0.5 * Math.cos((Math.PI * (p - arrive)) / (C - arrive));
     const v = tt < 0 || !AUDIO.take ? 0 : (AUDIO.take[1][Math.floor((tt - (ac ? lat() : 0) + LEAD + cfg.lead) * 50)] ?? 0) / 99;
     ring.voice = Math.max(v, ring.voice * Math.exp(-dt / 0.12)); // up with each word at once, down over a moment
     const white = rgb.map((c) => c + (1 - c) * 0.6 * flare * (1 - dip));
+    const tail = (d, w) => Math.max(0, Math.exp(-d / w) - 0.07) / 0.93; // a head and the two pars behind it, dark beyond
     return (i) => {
       const d = (((ring.spin - i / 7) % 1) + 1) % 1; // how far round the ring this light trails the turn
-      const ph = ring.sparks + i * 0.37, n = Math.floor(ph); // this par's spark clock, offset so the seven do not spark together
-      if (ring.lit[i]?.n !== n) ring.lit[i] = { n, on: flick(i + 40, ph, 1) > 0.75 - 0.35 * q }; // whether it sparks is decided as its spark starts
-      const lvl = Math.max(flare, style === 'twin' ? 0.07 + 0.93 * Math.exp(-Math.min(d, (d + 4 / 7) % 1) / 0.14) // the second head three pars behind
-        : style === 'breath' ? 0.08 + (0.15 + 0.5 * q) * breath
-        : style === 'sparks' ? (ring.lit[i].on ? 0.06 + 0.94 * Math.exp(-(ph % 1) / 0.35) : 0.06)
-        : 0.07 + 0.93 * Math.exp(-d / 0.16));
-      const him = 0.04 + 0.96 * ring.voice * (0.8 + 0.2 * Math.cos(2 * Math.PI * d));
+      const lvl = Math.max(flare, style === 'twin' ? tail(Math.min(d, (d + 4 / 7) % 1), 0.14) : tail(d, 0.16)); // the twin's second head three pars behind
+      const him = ring.voice * (0.8 + 0.2 * Math.cos(2 * Math.PI * d));
       return [white, lvl + (him - lvl) * dip];
     };
   }

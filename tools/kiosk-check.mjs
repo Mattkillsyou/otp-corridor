@@ -52,7 +52,7 @@ const FAKE = `(() => {
 const QUIET = `if (!localStorage.getItem('otp-show')) localStorage.setItem('otp-show', JSON.stringify({ auto: false, every: 20, calls: false, leadIns: false }));`;
 // what the page was doing as it unloaded (kept for the next load)
 const LEAVING = `addEventListener('pagehide', () => { try { const l = otp.line();
-  sessionStorage.setItem('left', JSON.stringify({ build: BUILD, gap: otp.inGap(), ln: !!l.ln, pend: !!l.pend, mo: otp.moment() })); } catch { } });`;
+  sessionStorage.setItem('left', JSON.stringify({ build: BUILD, gap: otp.inGap(), ph: +otp.phase().toFixed(2), ln: !!l.ln, pend: !!l.pend, mo: otp.moment() })); } catch { } });`;
 
 const profile = mkdtempSync(join(tmpdir(), 'show-check-kiosk-'));
 const chrome = spawn(CHROME, [
@@ -145,7 +145,9 @@ try {
   await k.run('window.__mark = 1; navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => true)');
   const moved = await k.until(`BUILD === ${JSON.stringify(B)} && (${started})`, 60);
   const left2 = JSON.parse((await k.run(`sessionStorage.getItem('left')`)) || 'null');
-  check(moved && left2?.build === A && left2.gap && !left2.ln && !left2.pend && !left2.mo, `a new build reaches it by itself, reloading in the dark (${A} to ${await k.run('BUILD')}, ${JSON.stringify(left2)})`);
+  // the reload starts in the gap after the portal's flare; with no dark between runs (12 Dec) the page may still be going
+  // a moment into the next run as it unloads
+  check(moved && left2?.build === A && (left2.gap || left2.ph < 0.15) && !left2.ln && !left2.pend && !left2.mo, `a new build reaches it by itself, reloading at the end of a run (${A} to ${await k.run('BUILD')}, ${JSON.stringify(left2)})`);
   const keys = await k.run('caches.keys()');
   check(keys.includes(`otp-nbc-${B}`) && !keys.includes(`otp-nbc-${A}`), `the old build's cache is gone (${keys})`);
 
