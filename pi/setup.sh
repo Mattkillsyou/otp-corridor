@@ -93,6 +93,10 @@ BOOT=/boot/firmware
 [ -f $BOOT/config.txt ] || BOOT=/boot
 grep -q '^dtoverlay=gpio-key,gpio=17' $BOOT/config.txt ||
   printf '\n# the tunnel show: a sensor on GPIO 17 types T (pi/setup.sh)\ndtoverlay=gpio-key,gpio=17,active_low=1,gpio_pull=up,keycode=20,label=otp-sensor\n' | sudo tee -a $BOOT/config.txt >/dev/null
+# the video decoder's memory: at the default 76M (56M for the decoder) three portrait clips at once ran it out
+# (vcgencmd get_mem reloc 0M) and every clip played as flat grey (11 Dec)
+grep -q '^gpu_mem=' $BOOT/config.txt ||
+  printf '\n# the tunnel show: room for three clips in the video decoder (pi/setup.sh)\ngpu_mem=256\n' | sudo tee -a $BOOT/config.txt >/dev/null
 
 # HDMI on at 1080p even when the projector is off at power on and switched on later
 if ! grep -q 'vc4.force_hotplug' $BOOT/cmdline.txt; then
