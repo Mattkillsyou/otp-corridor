@@ -5,7 +5,7 @@
 //   node tools/pi.mjs status                   the page (build, DMX, picture, dropped frames, decoders) and the Pi
 //   node tools/pi.mjs set pic.turn=90 box=open  settings (numbers, true/false, null, JSON or words)
 //   node tools/pi.mjs send '{"t":"welcome"}'   a message to the show, as the panel sends them
-//   node tools/pi.mjs reload | shot <file.jpg> | url <address> | audio jack|hdmi|usb | restart | ssh <command>
+//   node tools/pi.mjs reload | shot <file.jpg> | url nbc|timecrow|<address> | audio jack|hdmi|usb | restart | ssh <command>
 //   node tools/pi.mjs panel                    the show's own panel for the Pi, on this PC and on phones on its Wi-Fi
 //                                              (port 8765), while this runs: it relays the panel's messages and
 //                                              settings to the Pi's page and the page's state back
@@ -77,6 +77,7 @@ if (cmd === 'install') {
   sh('sudo systemctl reboot', { ok: true });
 } else if (cmd === 'url' || cmd === 'audio') {
   // the next Chromium start reads it: kiosk.sh starts Chromium again a few seconds after it closes
+  if (cmd === 'url') args[0] = { nbc: `${SITE}/nbc/?kiosk`, timecrow: `${SITE}/show/?kiosk` }[args[0]] || args[0];
   sh(`echo ${q(args[0])} > ~/otp/${cmd}`);
   if (cmd === 'url') sh(`pkill -o -f -- '--user-data-dir=.*otp/chromium'`, { ok: true });
   else sh('sudo systemctl reboot', { ok: true });
