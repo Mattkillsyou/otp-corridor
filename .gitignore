@@ -8,3 +8,4 @@ refs/
 __pycache__/
 # the NBC show's film (OTP's) and the voice actor's recording
 data/nbc/
+data/*.loop.mp4

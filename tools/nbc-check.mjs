@@ -54,11 +54,11 @@ const QUIET = `if (!localStorage.getItem('otp-show')) localStorage.setItem('otp-
 // the doorway film's position every 50 ms, and any step that is not the time that passed (folded round the loop)
 const FILM = `window.__film = []; clearInterval(window.__filmId); window.__filmId = setInterval(() => {
   const v = document.getElementById('idle'); __film.push([performance.now() / 1000, v.currentTime, v.paused]); }, 50); true`;
-const JUMPS = `(() => { const D = document.getElementById('idle').duration, f = __film, jumps = []; let wraps = 0;
+const JUMPS = `(() => { const D = 275 / 24, f = __film, jumps = []; let wraps = 0;
   const fold = (x) => ((((x + D / 2) % D) + D) % D) - D / 2;
   for (let i = 1; i < f.length; i++) {
     const dw = f[i][0] - f[i - 1][0], df = f[i][1] - f[i - 1][1];
-    if (df < -D / 2) wraps++;
+    if (df < -D / 2 || Math.floor(f[i][1] / D) > Math.floor(f[i - 1][1] / D)) wraps++; // round again: a plain loop or run on
     if (Math.abs(fold(df - dw)) > 0.25) jumps.push([+(f[i][0] - f[0][0]).toFixed(2), +f[i - 1][1].toFixed(2), +f[i][1].toFixed(2)]);
   }
   return { n: f.length, s: +(f.at(-1)[0] - f[0][0]).toFixed(1), wraps, jumps: jumps.slice(0, 4), paused: f.filter((x) => x[2]).length }; })()`;
@@ -141,8 +141,8 @@ try {
   check(await nbc.run('__fake.writes.filter((w) => w.b.length === 518).length > 20'), 'the box gets frames before START');
   await nbc.run(`document.getElementById('go').click()`, true);
   await sleep(1500);
-  const film = await nbc.run(`(() => { const v = document.getElementById('idle'); return { paused: v.paused, loop: v.loop, d: +v.duration.toFixed(3), w: v.videoWidth, h: v.videoHeight }; })()`);
-  check(!film.paused && film.loop && Math.abs(film.d - 275 / 24) < 0.05 && film.w === 1018 && film.h === 1920, `START plays the doorway film on a loop (${JSON.stringify(film)})`);
+  const film = await nbc.run(`(() => { const v = document.getElementById('idle'); return { paused: v.paused, seamless: v.dataset.seamless, d: String(v.duration), w: v.videoWidth, h: v.videoHeight }; })()`);
+  check(!film.paused && film.seamless === '1' && film.w === 1018 && film.h === 1920, `START plays the doorway film, fed round after round (${JSON.stringify(film)})`);
   await nbc.run(FILM);
   await sleep(13000);
   let j = await nbc.run(JUMPS);

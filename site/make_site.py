@@ -12,6 +12,7 @@
 import json
 import os
 import shutil
+import subprocess
 from datetime import datetime
 import re
 from pathlib import Path
@@ -56,10 +57,22 @@ viz = previz(plan)
 (pub / 'media').mkdir(exist_ok=True)
 # the walk-through and its poster come from tools/walkthrough.mjs, which films this build: on a first build they are
 # missing, so film them and build again
+# the loop films go out fragmented and without B-frames, so the page can feed them to a MediaSource round after round
+# without a seek (show.html, seamless()); made once per source on the GPU and kept beside it (gop: frames between
+# keyframes, short where the page seeks to a drawing)
+def loop_mp4(path, gop):
+    out = path.with_name(path.stem + '.loop.mp4')
+    if not out.exists() or out.stat().st_mtime < path.stat().st_mtime:
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-hwaccel', 'cuda', '-i', str(path), '-an', '-c:v', 'h264_nvenc', '-preset', 'p7',
+                        '-rc', 'vbr', '-cq', '20', '-b:v', '0', '-bf', '0', '-g', str(gop), '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+                        '-movflags', '+frag_keyframe+empty_moov+default_base_moof', str(out)], check=True)
+    return out
+
+
 for clip in ('welcome-idle.mp4', 'welcome-take.mp4', 'walkthrough.mp4', 'walkthrough.jpg'):
     if (src / 'data' / clip).exists():
         (pub / 'media' / clip).unlink(missing_ok=True)
-        os.link(src / 'data' / clip, pub / 'media' / clip)
+        os.link(loop_mp4(src / 'data' / clip, 12) if clip == 'welcome-idle.mp4' else src / 'data' / clip, pub / 'media' / clip)
     else:
         print('missing', clip)
 # the tunnel show's backing tracks and sound effects, made by tools/audio_prep.py with data/audio.json (which the show
@@ -117,7 +130,7 @@ if (nbc / 'doorway.mp4').exists():
     nbc_audio = {**audio, 'take': vo.get('take'), 'lines': vo.get('lines', [])}
     nbc_media = [('doorway.mp4', 'nbc-doorway.mp4')] + ([('welcome.mp3', 'nbc-welcome.mp3')] if nbc_audio['take'] else [])
     for name, at in nbc_media:
-        os.link(nbc / name, pub / 'media' / at)
+        os.link(loop_mp4(nbc / name, 96) if name == 'doorway.mp4' else nbc / name, pub / 'media' / at)
     (pub / 'lines' / stamp / 'nbc').mkdir()
     for lid, *_ in nbc_audio['lines']:
         os.link(nbc / 'lines' / f'{lid}.mp3', pub / 'lines' / stamp / 'nbc' / f'{lid}.mp3')

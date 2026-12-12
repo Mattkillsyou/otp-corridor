@@ -122,6 +122,8 @@ if (cmd === 'install') {
     } else if (cmd === 'send') {
       await p.run(`(() => { const b = new BroadcastChannel('otp-' + SHOW); b.postMessage(${args[0]}); b.close(); })()`);
       console.log('sent', args[0]);
+    } else if (cmd === 'run') { // a page expression (a promise is awaited), for measuring on the Pi
+      console.log(JSON.stringify(await p.run(args[0]), null, 1));
     } else if (cmd === 'reload') {
       await p.send('Page.reload', { ignoreCache: false });
       console.log('reloaded');

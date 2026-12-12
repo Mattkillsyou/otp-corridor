@@ -204,6 +204,7 @@ try {
   await show.run(`document.getElementById('go').click()`, true);
   await sleep(1500);
   check(await show.run(`!document.getElementById('idle').paused && document.getElementById('gate').hidden`), 'START plays the idle loop');
+  check(await show.run(`document.getElementById('idle').dataset.seamless === '1'`), 'the idle loop runs on round after round without a seek (MediaSource)');
   await show.run(REC);
   await show.key('a');
   await sleep(14000);
@@ -426,12 +427,12 @@ try {
   check(!!c0 && /^lure-|^walk$/.test(c0.say) && await show.run(`document.querySelector('#say').classList.contains('on')`) && shownCall === 'CALLING', `CALLS: he calls in SHOW (${c0?.say}, ${shownCall}${why})`);
   check(Math.abs(gCall - mu * du) < 0.03, `the music goes to MUSIC UNDER HIM under a call (${gCall.toFixed(2)}, ${(mu * du).toFixed(2)} wanted)`);
   const p0 = await show.run('__say[0] ?? null');
-  check(p0 && p0.idle < 0.2, `a call starts as the idle comes round to its first drawing (the idle at ${p0?.idle.toFixed(2)} s)`);
+  check(p0 && p0.idle % 4 < 0.2, `a call starts as the idle comes round to its first drawing (the idle at ${p0?.idle.toFixed(2)} s)`);
   await setCfg({ calls: false, callEvery: 2 }); // the next call comes soon after this one ends
   for (let i = 0; i < 60 && !(await show.run('__say.some((x) => x.end)')); i++) await sleep(250);
   const e0 = await show.run('__say.find((x) => x.end) ?? null'), handBack = (byId[c0?.say]?.frames % 96) / 24;
-  check(e0 && Math.abs(e0.idle - handBack) < 0.1 && !(await show.run(`document.querySelector('#say').classList.contains('on')`)),
-    `the idle carries on from the drawing the call ends on (${e0?.idle.toFixed(2)} s, ${handBack.toFixed(2)} wanted)`);
+  check(e0 && Math.abs(((((e0.idle - handBack) % 4) + 6) % 4) - 2) < 0.21 && !(await show.run(`document.querySelector('#say').classList.contains('on')`)),
+    `the idle carries on from the drawing the call ends on, within 0.2 s (no seek that close) (${e0?.idle.toFixed(2)} s, ${handBack.toFixed(2)} wanted)`);
   // every other call is WALK ("walk through me", as the mat may not be set up), a lure between
   await setCfg({ calls: true, callEvery: 2 });
   let c1 = null;
@@ -457,7 +458,8 @@ try {
   const play = await show.run('__say.find((x) => x.id === "crow")?.t ?? null'), lead = (fx + 200 - play) / 1000, wantLead = byId.crow.end - 0.25;
   check(pendSt.mo === 'crow' && !!play && Math.abs(lead - wantLead) < 0.15,
     `LEAD-INS: ${crowName} waits for his lead-in and starts 0.25 s before his last word ends (${lead.toFixed(2)} s into it, ${wantLead.toFixed(2)} wanted)`);
-  check(gLead !== null && gLead < 0.05, `the music fades out under his lead-in (${gLead?.toFixed(2)})`);
+  const wantLeadM = await show.run('cfg.music * cfg.duck');
+  check(gLead !== null && Math.abs(gLead - wantLeadM) < 0.05, `the music stays on under his lead-in at MUSIC UNDER HIM (${gLead?.toFixed(2)}, ${wantLeadM.toFixed(2)} wanted)`);
   for (let i = 0; i < 40 && (await state()).mo; i++) await sleep(500);
   await show.run('__gap.length = 0; __say.length = 0; true');
   await setCfg({ auto: true, every: 4 });

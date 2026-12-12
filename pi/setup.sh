@@ -63,15 +63,20 @@ for d in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; 
 EOF
 done
 
-# the sound card never sleeps between sounds (waking clips the start of a sound effect)
-mkdir -p "$HOME/.config/wireplumber/wireplumber.conf.d"
+# the sound card never sleeps between sounds (waking clips the start of a sound effect), and the sound gets a deeper
+# buffer: under the show's load PipeWire's default 512 frames ran the headphone jack dry 582 times in 100 minutes
+# (Matt, 11 Dec: "the audio is stuttering"); 2048 frames is 43 ms, which the page's timing allows for (lat())
+mkdir -p "$HOME/.config/wireplumber/wireplumber.conf.d" "$HOME/.config/pipewire/pipewire.conf.d"
 cat > "$HOME/.config/wireplumber/wireplumber.conf.d/50-otp-show.conf" <<'EOF'
 monitor.alsa.rules = [
   {
     matches = [ { node.name = "~alsa_output.*" } ]
-    actions = { update-props = { session.suspend-timeout-seconds = 0 } }
+    actions = { update-props = { session.suspend-timeout-seconds = 0, api.alsa.period-size = 1024, api.alsa.headroom = 2048 } }
   }
 ]
+EOF
+cat > "$HOME/.config/pipewire/pipewire.conf.d/50-otp-show.conf" <<'EOF'
+context.properties = { default.clock.min-quantum = 2048 }
 EOF
 
 # the Wi-Fi never dozes (an SSH session and the page's update checks stay quick)

@@ -525,7 +525,10 @@ function projector() {
   const tracks = {};
   let playing = '';
   // his lines, extras like the music: one that will not load is never planned
-  const LINE = Object.fromEntries((AUDIO.lines ?? []).map(([id, frames, end]) => [id, { frames, end }]));
+  // lines Matt turned down: lure-2, "Psst! Over here! Yes, you... the one pretending not to hear the talking bird." (11 Dec:
+  // "Timecrow is not a bird so the "talking bird" line makes no sense")
+  const DROPPED_LINES = ['lure-2'];
+  const LINE = Object.fromEntries((AUDIO.lines ?? []).filter(([id]) => !DROPPED_LINES.includes(id)).map(([id, frames, end]) => [id, { frames, end }]));
   const clips = {};
   const sayings = Promise.allSettled(Object.keys(LINE).map((id) => blob('/lines/' + BUILD + (NBC ? '/nbc/' + id + '.mp3' : '/' + id + '.mp4')).then((u) => [id, u])));
   // the backing track: the one picked, on a loop, or ALL of them in turn
@@ -539,10 +542,44 @@ function projector() {
     if (started) music.play().catch(() => {});
   }
   music.addEventListener('ended', () => cue(true));
+  // the loop films run on without a seek: the Pi's hardware decoder takes about 0.2 s to start a clip over, which showed
+  // as a hitch at every loop point (Matt, 11 Dec: "the video might also be studdering"). The build makes them fragmented
+  // and without B-frames (site/make_site.py, loop_mp4), so a MediaSource in sequence mode takes the clip again and again,
+  // end to end; where that fails the plain file loops as before
+  const TYPE = 'video/mp4; codecs="avc1.640028"';
+  function seamless(v, url) {
+    const plain = () => { delete v.dataset.seamless; v.src = url; v.loop = true; if (started) v.play().catch(() => {}); };
+    if (!window.MediaSource?.isTypeSupported(TYPE)) return plain();
+    const ms = new MediaSource();
+    ms.addEventListener('sourceopen', async () => {
+      try {
+        const buf = await (await fetch(url)).arrayBuffer(), dv = new DataView(buf);
+        let at = 0; // the media segments start at the first moof box, after the init segment
+        while (at + 8 <= buf.byteLength && dv.getUint32(at + 4) !== 0x6d6f6f66) at += dv.getUint32(at) || buf.byteLength;
+        if (at + 8 > buf.byteLength) throw new Error('not fragmented');
+        const sb = ms.addSourceBuffer(TYPE), done = () => new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
+        sb.mode = 'sequence';
+        sb.appendBuffer(buf.slice(0, at)); await done();
+        const media = buf.slice(at);
+        let len = 0;
+        const feed = async () => { // at least 8 s ahead, and the round before this one kept for a seek back
+          if (sb.updating || ms.readyState !== 'open') return;
+          const b = sb.buffered, end = b.length ? b.end(b.length - 1) : 0;
+          if (end - v.currentTime < 8) { sb.appendBuffer(media); await done(); len ||= sb.buffered.end(0); }
+          else if (len && v.currentTime - b.start(0) > 2 * len + 1) { sb.remove(0, v.currentTime - len - 1); await done(); }
+        };
+        await feed(); await feed();
+        setInterval(feed, 500);
+        v.dataset.seamless = '1';
+        v.addEventListener('error', () => { console.warn('seamless: the film failed, playing the plain file'); plain(); }, { once: true });
+      } catch (e) { console.warn('seamless', e); plain(); }
+    }, { once: true });
+    v.src = URL.createObjectURL(ms);
+  }
   // the NBC show: the doorway film, and its welcome once the voice actor's recording is in (until then WELCOME rests)
   const media = Promise.all(NBC ? [blob('/media/nbc-doorway.mp4'), AUDIO.take && blob('/media/nbc-welcome.mp3')] : [blob('/media/welcome-idle.mp4'), blob('/media/welcome-take.mp4')])
     .then(async ([a, b]) => {
-      idle.src = a;
+      seamless(idle, a);
       if (b) take.src = b;
       (await songs).forEach((r, k) => { if (r.status === 'fulfilled') tracks[AUDIO.tracks[k][0]] = r.value; });
       (await sayings).forEach((r) => { if (r.status === 'fulfilled') clips[r.value[0]] = r.value[1]; });
@@ -749,8 +786,9 @@ function projector() {
   // and before each moment he says its lead-in (LEAD-INS), the effect starting 0.25 s before his last word ends. A line
   // starts as the idle loop comes round to its first drawing, where each clip starts, and the idle carries on from the
   // drawing the clip ends on; AUTO's lead-in waits for a loop point that lands its effect in the dark after the pulse
-  // reaches the portal, as AUTO's moments did. The music goes to MUSIC UNDER HIM under a call and out from a lead-in
-  // through its effect; the bell goes on at 0.6 under both.
+  // reaches the portal, as AUTO's moments did. The music goes to MUSIC UNDER HIM under a call and under a lead-in (Matt,
+  // 11 Dec: "the prelude to the effect while hes talking should have the music still on over it") and out through the
+  // effect; the bell goes on at 0.6 under both.
   const INTRO = 0.25; // the effect starts this long before his last word ends (LINE end: s into the clip)
   function plan(id, how) { // how: 'call', 'auto' or 'panel'
     if (!clips[id] || !LINE[id]) return false;
@@ -766,18 +804,26 @@ function projector() {
     if (!moment) lastCall = id;
     say.play().then(() => say.classList.add('on')).catch(() => { ln = null; });
   }
+  // the idle loop is 96 drawings at 24 fps; it runs on round after round (seamless()), so a drawing is found in the
+  // round nearest now. It runs on under a line too and is usually within a frame or two of the drawing the line hands
+  // back on; a seek holds the picture about 0.2 s on the Pi, so the idle seeks only when it is further off than that
+  const LOOP = 4, drawing = (x) => {
+    const near = x + LOOP * Math.round((idle.currentTime - x) / LOOP);
+    if (Math.abs(idle.currentTime - near) > 0.2) idle.currentTime = idle.dataset.seamless ? near : ((near % LOOP) + LOOP) % LOOP; // the plain file is one round
+    idleT = idle.currentTime;
+  };
   // a line stops early (a welcome, a look, the panel): the idle takes over on the drawing the clip had reached
   function hush() {
     pend = null;
     if (!ln) return;
     say.pause();
-    if (!busy && !NBC) idleT = idle.currentTime = (Math.floor(say.currentTime * 24) % 96) / 24; // the doorway film runs on
+    if (!busy && !NBC) drawing((Math.floor(say.currentTime * 24) % 96) / 24); // the doorway film runs on
     say.classList.remove('on');
     ln = null;
   }
   say.addEventListener('ended', () => {
     if (!ln) return;
-    if (!NBC) idleT = idle.currentTime = (LINE[ln.id].frames % 96) / 24;
+    if (!NBC) drawing((LINE[ln.id].frames % 96) / 24);
     say.classList.remove('on');
     nextCall = Math.max(nextCall, now() + (ln.moment ? 20 : cfg.callEvery * (0.6 + 0.8 * Math.random())));
     ln = null;
@@ -793,7 +839,7 @@ function projector() {
   }
   // each beat: a waiting line starts on the idle's loop point (in the NBC show at once); a lead-in fires its moment on cue
   function lines(t, dt) {
-    const it = idle.currentTime, round = it < idleT - 2;
+    const it = idle.currentTime, round = it % LOOP < idleT % LOOP - 2;
     idleT = it;
     const late = pend && t - pend.since > (pend.how === 'auto' ? 30 : 5); // no loop point comes while a hidden page pauses the idle
     if (pend && !ln && !busy && (late || ((round || NBC) && (pend.how !== 'auto' || [0, 0.3].every((e) => gapAt(LINE[pend.id].end - INTRO - 0.2 + e)))))) speak(); // fire() in the dark
@@ -858,7 +904,7 @@ function projector() {
   const RESUME = (() => { const e = AUDIO.take?.[1] ?? []; let i = e.length - 1; while (i > 0 && e[i] < 12) i--; return i > 0 ? (i + 1) / 50 + 0.05 : Infinity; })();
   // the welcome ends on the loop's first drawing: restart the loop there and let the welcome fade off it
   function ended() {
-    if (!NBC) idle.currentTime = 0;
+    if (!NBC) idle.currentTime = Math.floor(idle.currentTime / LOOP) * LOOP;
     idle.play().catch(() => {});
     take.classList.remove('on');
     busy = false;
@@ -964,8 +1010,8 @@ function projector() {
     momentFrame();
     // the music fades out over 0.6 s as a moment starts and back in over 2 s once its sound has died away (Matt, 10 Dec:
     // "the music should fade out and then back in after the effect")
-    // (and from the start of his lead-in to it)
-    mOut = (mo && !mo.back) || ln?.moment ? Math.min(1, mOut + dt / 0.6) : Math.max(0, mOut - dt / 2);
+    // (not under his lead-in: there it stays on under him, Matt 11 Dec)
+    mOut = mo && !mo.back ? Math.min(1, mOut + dt / 0.6) : Math.max(0, mOut - dt / 2);
     // the NBC show's doorway film fades off with the music under a moment and comes back with it (Matt, 11 Dec:
     // "background should fade off when the effects come in for the nbc show")
     if (NBC && filmFade !== (filmFade = Math.round(100 * (1 - mOut)))) idle.style.opacity = filmFade / 100;
