@@ -202,6 +202,8 @@ if (NBC) {
 // ends (s into the clip)
 const FILES = __FILES__;
 const AUDIO = __AUDIO__;
+// the backing track: Sugar Plum alone (Matt, 12 Dec: "the only backing track should be the sugarplum fairy one, as its the best")
+AUDIO.tracks = AUDIO.tracks.filter(([id]) => id === 'sugarplum');
 // A fixture's mode lists its DMX channels from its start address: R G B W are colour, D the dimmer, a number a fixed
 // value. Without a D the level rides on the colour channels.
 const OPTI_MODES = [['R G B D', '4-CH, DISPLAY 4xxx'], ['R G B', '3-CH, DISPLAY 3xxx'], ['R G B 0 0 D', '6-CH, DISPLAY 5xxx'], ['R G B 0 0 0 D', '7-CH, DISPLAY 6xxx']];
@@ -211,13 +213,15 @@ const PAR_MODES = [['R G B', '3-CH  R G B'], ['R G B W', '4-CH  R G B W'], ['D R
 const hex = (rgb) => '#' + rgb.map((c) => Math.round(255 * c ** (1 / 2.2)).toString(16).padStart(2, '0')).join('');
 const lin = (h) => [1, 3, 5].map((k) => (parseInt(String(h).slice(k, k + 2), 16) / 255) ** 2.2 || 0);
 const DEFAULTS = {
-  v: 3, // 3: one Opti at a time with the rest dark, the portal without violet and green (10 Dec 2026, after the preview);
-  // a save from before it loses its chase speed, bell, ember and colours
+  v: 4, // 3: one Opti at a time, the portal without violet and green (10 Dec 2026, after the preview); 4: the Optis rest
+  // at 10 percent (EMBER), an effect after every 3 runs of the chase (EVERY) and every sound on both sides of the jack
+  // (12 Dec 2026, the Pi at the tunnel: its speaker takes the left side only, and his voice was on the right).
+  // A save from before 3 loses its chase speed, bell, ember and colours; one from before 4 its ember, EVERY and outputs
   opti: { mode: 'R G B D', addr: [1, 11, 21, 31, 41, 51] },
   par: { mode: 'R G B', addr: [101, 111, 121, 131, 141, 151, 161] },
-  speed: 3, master: 1, chase: 0.7, ember: 0, ring: 1, boo: true,
-  music: 0.7, line: 1, duck: 0.5, musicOut: 'L', lineOut: 'R',
-  sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 90, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
+  speed: 3, master: 1, chase: 0.7, ember: 0.1, ring: 1, boo: true,
+  music: 0.7, line: 1, duck: 0.5, musicOut: 'B', lineOut: 'B',
+  sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 3, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
   pic: { size: 0.95, x: 0, y: 0, mirror: false, turn: 0 },
   box: 'auto', port: null, trig: null,
   // the Optis gold, as the midnight clock lights them; the portal takes the next of its three colours on each run of the
@@ -232,7 +236,8 @@ function load() {
   const out = clone(DEFAULTS);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* defaults */ }
-  if (saved.v !== DEFAULTS.v) { delete saved.speed; delete saved.tick; delete saved.ember; delete saved.color; }
+  if (!(saved.v >= 3)) { delete saved.speed; delete saved.tick; delete saved.ember; delete saved.color; }
+  if (!(saved.v >= 4)) { delete saved.ember; delete saved.every; delete saved.musicOut; delete saved.lineOut; delete saved.sfxOut; }
   (function fill(a, b) {
     for (const k of Object.keys(a)) {
       if (!b || !(k in b)) continue;
@@ -287,7 +292,10 @@ function projector() {
   if (KIOSK) document.body.classList.add('full', 'kiosk');
   $('#stage').hidden = false;
   const SPACING = 3.048; // the Optis stand 10 ft apart
-  const DARK = 3; // seconds of ember between chase runs
+  // the chase runs like a pinball: the pulse reaches the portal and sets off from the Tree Door again on the next step,
+  // with no dark between runs (Matt, 12 Dec: "when it gets to the end of the travel, there shouldn't be a pause it
+  // should just start up again automaticly"). A run is RUN steps: the six Optis and the portal
+  const RUN = 7;
   const COOL = 3; // seconds after a welcome before the mat counts again
   const BOO_AT = NBC ? Infinity : 32 / 24; // take frame 32, the BOO (none in the NBC show)
   const LEAD = 0.04; // a DMX frame reaches the lights about this long after it is worked out
@@ -295,13 +303,14 @@ function projector() {
   const idle = $('#idle'), take = $('#take'), say = $('#say'), music = new Audio();
   const show = { look: 'show', test: null, raw: null };
   const now = () => performance.now() / 1000;
-  let started = false, busy = false, held = false, busySince = 0, readyAt = 0, count = 0, dip = 0, mOut = 0, filmFade = 100, cycle = 0, lastTick = -1, view = [], ringLvl = 0;
+  let started = false, busy = false, held = false, busySince = 0, readyAt = 0, count = 0, dip = 0, mOut = 0, filmFade = 100, cycle = 0, lastTick = -1, view = [], ringLvl = 0, holdUntil = 0, runs = 0;
   let ln = null, pend = null, talk = 0, idleT = 0, nextCall = Infinity, lastCall = ''; // his lines: the one playing, the one waiting
 
   // ---------------------------------------------------------------- the look, 40 times a second
-  // SHOW: the midnight clock strikes and lights the six Optis one at a time from the Tree Door, the rest dark (Matt,
-  // 10 Dec: "one light at a time the rest at 0"; EMBER puts a glow back under them), each flashing gold on its stroke and
-  // holding until the next takes over, then the portal flares on a seventh stroke and 3 s of dark follow. The portal ring
+  // SHOW: the midnight clock strikes and lights the six Optis one at a time from the Tree Door (Matt, 10 Dec: "one light
+  // at a time"), the rest at EMBER, 10 percent (Matt, 12 Dec: "the lights should stay at 10 percent brightness on
+  // default mode and then the large moving light"), each flashing gold on its stroke and holding until the next takes
+  // over, then the portal flares on a seventh stroke and the next stroke sets off from the Tree Door again. The portal ring
   // at the end is a piece of its own (portal() below), with a sound of its own (setGains). When Timecrow comes on, time stops: the pulse and the clock halt, the hall sinks to the
   // ember, the portal moves with his voice, and his BOO flashes the whole tunnel white; on his last word time starts
   // again and the pulse leaves the Tree Door. A moment (a sound effect with lights of its own) plays over whichever look
@@ -315,11 +324,14 @@ function projector() {
   function look(fx, dt) {
     if (show.look === 'off') return fx.map(() => [0, 0, 0, 0]);
     if (show.look === 'work') return fx.map(() => [1, 1, 1, 1]);
-    const T = SPACING / Math.max(0.5, cfg.speed), C = 8 * T + DARK; // six strokes, two for the portal's flare, the dark
+    const T = SPACING / Math.max(0.5, cfg.speed), C = RUN * T; // six strokes and the portal's
     const c0 = cycle; // both positions in this cycle's length, so a new speed does not tick every step at once
-    if (!held) cycle = (cycle + dt / C) % 1;
+    if (!held && now() >= holdUntil) cycle = (cycle + dt / C) % 1; // a restart waits at the end of a run, the hall at its floor
     const p = cycle * C, p0 = c0 * C;
-    if (p0 < 6 * T && p >= 6 * T && !(mo && moA >= 1)) { ring.from = ring.shown; ring.fade = 0; ring.run++; } // the portal changes under the flare, never under a moment that hides it
+    if (p0 < 6 * T && p >= 6 * T) { // the pulse reaches the portal: a run done, for AUTO's count
+      runs++;
+      if (!(mo && moA >= 1)) { ring.from = ring.shown; ring.fade = 0; ring.run++; } // the portal changes under the flare, never under a moment that hides it
+    }
     for (let k = 0; k < 7; k++) if (k !== lastTick && (p0 <= p ? p0 < k * T && k * T <= p : k * T > p0 || k * T <= p)) { lastTick = k; tick(); } // a slower speed can move a step back past the pulse: it ticks once
     const lit = (k) => { // one at a time: full on its stroke, settling to a hold, handed on over 0.3 s at the next
       const h = p - k * T, on = 0.35 + 0.65 * Math.exp(-Math.min(h, T) / 0.5);
@@ -537,7 +549,7 @@ function projector() {
     if (!ids.length) return;
     const all = !tracks[cfg.track];
     const id = !all ? cfg.track : next || !ids.includes(playing) ? ids[(ids.indexOf(playing) + 1) % ids.length] : playing;
-    music.loop = !all;
+    music.loop = !all || ids.length === 1;
     if (id !== playing) { playing = id; music.src = tracks[id]; }
     if (started) music.play().catch(() => {});
   }
@@ -663,8 +675,8 @@ function projector() {
   // n is how many; h2 and k2 the same for its quieter onsets). They play over the look: the lights go over in the 0.15 s
   // before the sound starts (so a hit at its very start still flashes in full) and come back over 0.6 s once it has
   // died away, the chase starting again from the Tree Door; a welcome, a look, a test or RAW cuts them short. AUTO
-  // plays one now and then, EVERY seconds apart give or take 40 percent, never the same one twice running, in the dark
-  // after the pulse reaches the portal.
+  // plays one after every EVERY runs of the chase (Matt, 12 Dec: "effects should be after every 3 loops"), never the
+  // same one twice running: his lead-in on the idle's next loop point, or without it as the pulse reaches the portal.
   const MO = Object.fromEntries(AUDIO.moments.map(([id, name, dur, env, hits, soft = []]) => {
     let last = env.length - 1;
     while (last > 0 && env[last] < 20) last--;
@@ -735,7 +747,7 @@ function projector() {
     src.start(at);
     mo = { id, m, at, src, g, wall: now(), cut: Infinity, back: false, s: { t: -1, e: 0, h: Infinity, k: -1, h2: Infinity, k2: -1, n: m.hits.length, dur: m.dur } };
     lastMo = id;
-    nextAuto = Math.max(nextAuto, now() + cfg.every / 2);
+    nextAuto = now() + m.dur + 30; // till the lights come back and the chase starts again, which counts EVERY runs anew
   }
   function stopMoment() {
     if (!mo || mo.cut < Infinity) return;
@@ -747,9 +759,9 @@ function projector() {
     const ids = AUDIO.moments.map(([id]) => id).filter((id) => bufs[id]), fresh = ids.filter((id) => id !== lastMo);
     if (!ids.length) return;
     const id = (fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))];
-    if (!(cfg.leadIns && plan(id, 'auto'))) { if (!inGap()) return; fire(id); } // without its lead-in, in the dark as before
+    if (!(cfg.leadIns && plan(id, 'auto'))) { if (!inGap()) return; fire(id); } // without its lead-in, as the pulse reaches the portal
     lastMo = id;
-    nextAuto = now() + cfg.every * (0.6 + 0.8 * Math.random());
+    nextAuto = now() + 60; // till its moment ends and the chase starts again
   }
   // where the sound is now, as the lights should show it: they lag a DMX frame, the sound lags the output's buffer
   function momentFrame() {
@@ -841,8 +853,8 @@ function projector() {
   function lines(t, dt) {
     const it = idle.currentTime, round = it % LOOP < idleT % LOOP - 2;
     idleT = it;
-    const late = pend && t - pend.since > (pend.how === 'auto' ? 30 : 5); // no loop point comes while a hidden page pauses the idle
-    if (pend && !ln && !busy && (late || ((round || NBC) && (pend.how !== 'auto' || [0, 0.3].every((e) => gapAt(LINE[pend.id].end - INTRO - 0.2 + e)))))) speak(); // fire() in the dark
+    const late = pend && t - pend.since > 5; // no loop point comes while a hidden page pauses the idle
+    if (pend && !ln && !busy && (late || round || NBC)) speak();
     if (ln?.moment && !ln.fired && say.currentTime >= ln.fireAt) { ln.fired = true; fire(ln.moment); }
     if (ln && t - ln.wall > 30) hush(); // a clip that never ended
     talk = ln ? Math.min(1, talk + dt / 0.3) : Math.max(0, talk - dt / 0.3);
@@ -875,7 +887,8 @@ function projector() {
     try { await sound(); } catch { /* the lights and the picture run without it */ }
     idle.play().catch(() => {});
     cue(false);
-    nextAuto = now() + cfg.every * (0.6 + 0.8 * Math.random());
+    runs = 0;
+    nextAuto = dueAt();
     nextCall = now() + cfg.callEvery * (0.3 + 0.4 * Math.random());
     navigator.wakeLock?.request('screen').catch(() => {});
   }
@@ -889,15 +902,25 @@ function projector() {
     take.currentTime = 0;
     take.play().then(() => take.classList.add('on')).catch(() => { busy = false; });
   }
-  // the chase from the Tree Door: its first step lights (and ticks) lead seconds from now
+  // the chase from the Tree Door: its first step lights (and ticks) lead seconds from now, the hall at its floor till
+  // then (it waits at the end of a run); AUTO's next moment comes EVERY runs on
   function restart(lead) {
-    cycle = Math.max(0, 1 - lead / ((8 * SPACING) / Math.max(0.5, cfg.speed) + DARK));
+    cycle = 1 - 1e-9;
+    holdUntil = now() + lead;
     lastTick = -1;
+    runs = 0;
+    nextAuto = dueAt();
   }
-  // the dark between the pulse reaching the portal and the next run: AUTO's moments wait for it
+  // when the run that makes EVERY since the chase last started again reaches the portal: AUTO's next moment
+  function dueAt() {
+    const T = SPACING / Math.max(0.5, cfg.speed), C = RUN * T, p = cycle * C;
+    return now() + Math.max(0, holdUntil - now()) + (p < 6 * T ? 6 * T - p : 6 * T + C - p) + Math.max(0, cfg.every - runs - 1) * C;
+  }
+  // the pulse at the portal before the next run sets off: AUTO's moments without a lead-in and the kiosk's move onto a
+  // new build wait for it
   const gapAt = (d) => { // d seconds from now (time running)
-    const T = SPACING / Math.max(0.5, cfg.speed), C = 8 * T + DARK, p = ((cycle + d / C) % 1) * C;
-    return p >= 6 * T + 0.3 && p < 8 * T + DARK - 1;
+    const T = SPACING / Math.max(0.5, cfg.speed), C = RUN * T, p = ((cycle + d / C) % 1) * C;
+    return p >= 6 * T + 0.3;
   };
   const inGap = () => gapAt(0);
   // his last word, take seconds: time starts again a moment after it
@@ -940,7 +963,7 @@ function projector() {
   // worker taking over brings one such reload too)
   let update = false;
   navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadWorker && !started) location.reload(); else if (KIOSK && started) update = true; });
-  if (KIOSK) setInterval(() => navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}), 5 * 60e3);
+  if (KIOSK) setInterval(() => navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}), 60e3); // a new build reaches the Pi within a minute or so (Matt, 12 Dec: "when the tc show it updated, automaticly send it to the pi")
   // portal.projection5000.com picks the show the Pi plays, from anyone's phone (Matt, 11 Dec: "no password gate so
   // someone can change it from their phone"): the live kiosk asks every 3 s, saying what it plays, and switches
   if (KIOSK && location.hostname === 'otp-corridor.mattbrownthewebsite.com') setInterval(() => {
@@ -960,7 +983,7 @@ function projector() {
   const reload = () => {
     cfg = load(); applyPic(); route(); cue(false);
     if ((!cfg.calls && pend?.how === 'call') || (!cfg.leadIns && pend)) pend = null;
-    if (started) nextAuto = Math.min(nextAuto, now() + 1.4 * cfg.every); // a shorter EVERY counts from now (START sets the first wait)
+    if (started && !mo && !ln && !pend) nextAuto = dueAt(); // a new EVERY or speed counts from the runs so far
   };
   addEventListener('storage', (e) => { if (e.key === STORE) reload(); });
   bus.onmessage = async ({ data: m }) => {
@@ -1106,7 +1129,7 @@ function panel() {
   });
   const ms = (v) => (v > 0 ? '+' : '') + Math.round(v * 1000) + ' ms';
   const onOff = [[true, 'ON'], [false, 'OFF']];
-  $('#moset').append(h('section', {}, labelled('AUTO', pick('auto', onOff)), fader('every', 'EVERY', 20, 300, 5, (v) => v + ' s'),
+  $('#moset').append(h('section', {}, labelled('AUTO', pick('auto', onOff)), fader('every', 'EVERY', 1, 10, 1, (v) => v + (v === 1 ? ' RUN' : ' RUNS')),
     labelled('LEAD-INS', pick('leadIns', onOff))),
     h('section', {}, labelled('CALLS', pick('calls', onOff)), fader('callEvery', 'CALL EVERY', 15, 180, 5, (v) => v + ' s'),
       fader('lead', 'LIGHT SYNC', -0.2, 0.2, 0.01, ms)));

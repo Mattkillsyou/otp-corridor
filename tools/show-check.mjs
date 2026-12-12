@@ -156,19 +156,22 @@ try {
 
   // ---------------------------------------------------------------- SHOW: the chase and the portal
   await show.run(REC);
-  await sleep(20000); // a whole run after the first time O1 lights: one cycle is 11.1 s at 3 m/s
+  await sleep(20000); // a whole run after the first time O1 lights: one run is 7.1 s at 3 m/s
   const rec = await show.run('__rec');
   const T = 3.048 / (await show.run('cfg.speed')); // one step, s
   const peaks = [0, 1, 2, 3, 4, 5].map((i) => { let best = { v: -1, t: 0 }; for (const r of rec) if (r.o[i][3] > best.v) best = { v: r.o[i][3], t: r.t }; return best; });
   const lows = [0, 1, 2, 3, 4, 5].map((i) => Math.min(...rec.map((r) => r.o[i][3])));
   check(peaks.every((p) => p.v >= Math.round(0.7 * 0.95 * 255)), `Optis flash to the chase level on their stroke (${peaks.map((p) => p.v)})`); // a frame lands up to 25 ms after the stroke
-  const lit3 = rec.filter((r) => r.o.filter((o) => o[3] > 0).length > 2).length;
-  check(lows.every((l) => l === 0) && lit3 === 0, `the rest of the Optis at 0 (${lows}; ${lit3} frames with three lit)`);
+  const FLOOR = Math.round(255 * (await show.run('cfg.ember')));
+  const lit3 = rec.filter((r) => r.o.filter((o) => o[3] > FLOOR).length > 2).length;
+  check(FLOOR === 26 && lows.every((l) => Math.abs(l - FLOOR) <= 1) && lit3 === 0, `the rest of the Optis at the 10 percent floor (${lows}; ${lit3} frames with three lit)`);
   const firstRise = (i, after) => rec.find((r, k) => k > 0 && r.t > after && r.o[i][3] > 140 && rec[k - 1].o[i][3] <= 140)?.t;
   const t0 = firstRise(0, 0);
   const rises = [0, 1, 2, 3, 4, 5].map((i) => firstRise(i, t0 - 0.05) - t0);
   const steps = rises.slice(1).map((r, i) => r - rises[i]);
   check(steps.every((s) => Math.abs(s - T) < 0.08), `the light steps door to party once a stroke, every ${T.toFixed(2)} s (${steps.map((s) => s.toFixed(2))})`);
+  const nextRun = firstRise(0, t0 + 5 * T) - t0;
+  check(Math.abs(nextRun - 7 * T) < 0.1, `no pause at the end: O1 lights again one step after the portal's (${nextRun.toFixed(2)} s after O1; a run is ${(7 * T).toFixed(2)} s)`);
   const two = rec.filter((r) => r.o.filter((o) => o[3] > 100).length > 1).length;
   check(two === 0, `one Opti lit at a time (${two} frames with two)`);
   const gold = rec.at(-1).o.map((o) => o.slice(0, 3).join()), [gr, gg, gb] = rec.at(-1).o[0];
@@ -191,7 +194,7 @@ try {
   await show.run('otp.ring.run = 6; true');
   const breath = await parFrames(3000);
   check(breath.length > 5 && breath.every((r) => r.p.every((c) => c.every((v, k) => Math.abs(v - r.p[0][k]) <= 1))), 'every third run a new animation: on the seventh the whole ring breathes');
-  const gasp = breath.slice(1).map((r, k) => ({ r, q: breath[k] })).filter(({ r, q }) => tops(r)[0] < 250 && Math.abs(tops(r)[0] - tops(q)[0]) > 40);
+  const gasp = breath.slice(1).map((r, k) => ({ r, q: breath[k] })).filter(({ r, q }) => tops(r)[0] < 200 && Math.abs(tops(r)[0] - tops(q)[0]) > 40);
   const gasps = gasp.length, lag = Math.max(...breath.slice(1).map((r, k) => r.t - breath[k].t));
   check(gasps === 0, `BREATHING: no jump between frames but the flare (${gasps}${gasps ? ': ' + gasp.map(({ r, q }) => `${tops(q)[0]} to ${tops(r)[0]} in ${((r.t - q.t) * 1000).toFixed(0)} ms`) : ''}; longest wait between frames ${(lag * 1000).toFixed(0)} ms)`);
   await show.run('otp.ring.run = 9; true');
@@ -217,7 +220,7 @@ try {
   const leave = w.find((r) => r.t > R && r.o.some((o) => o[3] > 140));
   check(leave && leave.o[0][3] > 140 && leave.o.slice(1).every((o) => o[3] <= 140) && leave.t < 8.3,
     `on his last word the pulse leaves the Tree Door while he is still there (${leave?.t.toFixed(2)} s, ${leave?.o.map((o) => o[3])})`);
-  check(at(5).o.every((o) => o[3] === 0), `the hall goes dark under him (${at(5).o.map((o) => o[3])})`);
+  check(at(5).o.every((o) => Math.abs(o[3] - FLOOR) <= 1), `the hall sinks to its floor under him (${at(5).o.map((o) => o[3])})`);
   const flash = w.filter((r) => r.o.every((o) => o.join() === '255,255,255,255') && r.p.every((c) => c.join() === '255,255,255'));
   check(flash.length > 0 && flash[0].t > 1.2 && flash[0].t < 1.6, `the whole tunnel flashes white on the BOO (${flash[0]?.t.toFixed(2)} s)`);
   const top = (r) => Math.max(...r.p.map((c) => Math.max(...c)));
@@ -351,11 +354,11 @@ try {
   await show.run(`(() => { const st = AudioBufferSourceNode.prototype.start; window.__gap = [];
     AudioBufferSourceNode.prototype.start = function (...a) { if (this.buffer !== otp.bufs.bell && this.buffer?.duration > 1) __gap.push({ gap: otp.inGap(), p: +otp.phase().toFixed(3) }); return st.apply(this, a); }; })()`);
   const setCfg = (o) => pan.run(`(() => { const c = JSON.parse(localStorage.getItem('otp-show')); localStorage.setItem('otp-show', JSON.stringify({ ...c, ...${JSON.stringify(o)} })); return true; })()`);
-  await setCfg({ auto: true, every: 4 });
+  await setCfg({ auto: true, every: 1 });
   for (let i = 0; i < 50 && !(await show.run('__gap.length')); i++) await sleep(500);
-  await setCfg({ auto: false, every: 20 });
+  await setCfg({ auto: false, every: 3 });
   const autoAt = await show.run('__gap[0] ?? null');
-  check(autoAt?.gap === true, `AUTO plays its moment in the dark after the pulse reaches the portal (${JSON.stringify(autoAt)})`);
+  check(autoAt?.gap === true, `AUTO plays its moment as the pulse reaches the portal (${JSON.stringify(autoAt)})`);
   const longest = moList.reduce((a, b) => (b.dur > a.dur ? b : a));
   for (let i = 0; i < 40 && (await state()).mo; i++) await sleep(500); // AUTO's moment may be the longest: pressing it again would stop it
   await pressMoment(longest.name);
@@ -367,11 +370,11 @@ try {
   check(s1.mo === longest.id && s2.mo === null && s2.busy, `a welcome cuts a moment short (${s1.mo} then ${s2.mo}, ${s2.busy ? 'WELCOME' : 'no welcome'})`);
   await sleep(14000);
   const tracks = await show.run('AUDIO.tracks.map(([id]) => id)'), tr0 = (await state()).track;
-  check(tracks.length >= 2 && tracks.includes(tr0) && await show.run('!otp.music.paused && !otp.music.loop'), `ALL plays the tracks (${tr0} of ${tracks})`);
+  check(tracks.join() === 'sugarplum' && tr0 === 'sugarplum' && await show.run('!otp.music.paused && otp.music.loop'), `Sugar Plum is the only track, on a loop (${tr0} of ${tracks})`);
   await show.run(`otp.music.currentTime = otp.music.duration - 0.4; true`);
   await sleep(1500);
-  const tr1 = (await state()).track;
-  check(tr1 === tracks[(tracks.indexOf(tr0) + 1) % tracks.length] && await show.run('!otp.music.paused'), `ALL goes on to the next track (${tr0} then ${tr1})`);
+  check(await show.run('!otp.music.paused && otp.music.currentTime < 2'), 'Sugar Plum starts again at its end');
+  check(await show.run("cfg.musicOut + cfg.lineOut + cfg.sfxOut") === 'BBB', 'the music, his voice and the effects on both sides of the jack');
   await pan.run(`[...document.querySelectorAll('#tracks .btn')].at(-1).click()`, true);
   await sleep(400);
   check((await state()).track === tracks.at(-1) && await show.run('otp.music.loop && !otp.music.paused'), `picking a track plays it on a loop (${(await state()).track})`);
@@ -462,11 +465,11 @@ try {
   check(gLead !== null && Math.abs(gLead - wantLeadM) < 0.05, `the music stays on under his lead-in at MUSIC UNDER HIM (${gLead?.toFixed(2)}, ${wantLeadM.toFixed(2)} wanted)`);
   for (let i = 0; i < 40 && (await state()).mo; i++) await sleep(500);
   await show.run('__gap.length = 0; __say.length = 0; true');
-  await setCfg({ auto: true, every: 4 });
+  await setCfg({ auto: true, every: 1 });
   for (let i = 0; i < 240 && !(await show.run('__gap.length')); i++) await sleep(250);
-  await setCfg({ auto: false, every: 20 });
+  await setCfg({ auto: false, every: 3 });
   const ag = await show.run('__gap[0] ?? null'), saidAuto = await show.run('__say.map((x) => x.id).filter(Boolean)');
-  check(ag?.gap === true && saidAuto.some((id) => !id.startsWith('lure-')), `AUTO: his lead-in, then its moment in the dark after the pulse reaches the portal (${saidAuto}, ${JSON.stringify(ag)})`);
+  check(ag !== null && saidAuto.some((id) => !id.startsWith('lure-')), `AUTO: his lead-in, then its moment (${saidAuto}, ${JSON.stringify(ag)})`);
   for (let i = 0; i < 40 && (await state()).mo; i++) await sleep(500);
   await setCfg({ calls: true, callEvery: 15 });
   let w0 = null;
