@@ -218,7 +218,10 @@ const DEFAULTS = {
   // (12 Dec 2026, the Pi at the tunnel: its speaker takes the left side only, and his voice was on the right).
   // A save from before 3 loses its chase speed, bell, ember and colours; one from before 4 its ember, EVERY and outputs
   opti: { mode: 'R G B D', addr: [1, 11, 21, 31, 41, 51] },
-  par: { mode: 'R G B', addr: [101, 111, 121, 131, 141, 151, 161] },
+  // a par's own mode, where it has one, wins over the group's: P2 and P3 (111, 121) are the two big pars on the pole by
+  // the curtain, another make that takes R G B; the other five take 7-CH DIM R G B + 3, which the Pi keeps saved
+  // (12 Dec 2026, Matt's video of the test pattern: those five lit red where the two lit red and green)
+  par: { mode: 'R G B', modes: ['', 'R G B', 'R G B', '', '', '', ''], addr: [101, 111, 121, 131, 141, 151, 161] },
   speed: 3, master: 1, chase: 0.7, ember: 0.1, ring: 1, boo: true,
   music: 0.7, line: 1, duck: 0.5, musicOut: 'B', lineOut: 'B',
   sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 3, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
@@ -260,7 +263,7 @@ const tokens = (mode) => String(mode).trim().toUpperCase().split(/[\s,]+/).filte
 // the 13 lights: six Optis on the left wall from the Tree Door, then the seven small pars in the portal ring at the end
 const lights = () => [
   ...cfg.opti.addr.map((addr, i) => ({ name: 'O' + (i + 1), addr, mode: cfg.opti.mode, role: 'opti', i })),
-  ...cfg.par.addr.map((addr, i) => ({ name: 'P' + (i + 1), addr, mode: cfg.par.mode, role: 'ring', i })),
+  ...cfg.par.addr.map((addr, i) => ({ name: 'P' + (i + 1), addr, mode: cfg.par.modes[i] || cfg.par.mode, role: 'ring', i })),
 ];
 navigator.serviceWorker?.register('/' + SHOW + '/sw.js', { scope: '/' + SHOW + '/' }).catch(() => {});
 const offline = async () => {
