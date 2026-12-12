@@ -226,6 +226,8 @@ const DEFAULTS = {
   music: 0.7, line: 1, duck: 0.5, musicOut: 'B', lineOut: 'B',
   sfx: 0.8, tick: 0.5, hum: 0.6, sfxOut: 'B', auto: true, every: 3, lead: 0, track: 'all', calls: true, callEvery: 45, leadIns: true,
   pic: { size: 0.95, x: 0, y: 0, mirror: false, turn: 0 },
+  // which effects AUTO may play (Matt's phone, portal.projection5000.com); a panel press plays any of them
+  moments: Object.fromEntries(AUDIO.moments.map(([id]) => [id, true])),
   box: 'auto', port: null, trig: null,
   // the Optis gold, as the midnight clock lights them; the portal takes the next of its three colours on each run of the
   // chase: ice blue, orange, magenta (Matt, 10 Dec: "i dont like the green around the portal, or the purple")
@@ -235,12 +237,19 @@ const DEFAULTS = {
   },
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
+// the save as this version reads it: what an older version saved under keys it has since changed is dropped, and the
+// next save carries this version, so they are dropped once, not on every load
+function saved() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(STORE)); } catch { /* none */ }
+  if (!s || typeof s !== 'object') s = {};
+  if (!(s.v >= 3)) { delete s.speed; delete s.tick; delete s.ember; delete s.color; }
+  if (!(s.v >= 4)) { delete s.ember; delete s.every; delete s.musicOut; delete s.lineOut; delete s.sfxOut; }
+  s.v = DEFAULTS.v;
+  return s;
+}
 function load() {
   const out = clone(DEFAULTS);
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* defaults */ }
-  if (!(saved.v >= 3)) { delete saved.speed; delete saved.tick; delete saved.ember; delete saved.color; }
-  if (!(saved.v >= 4)) { delete saved.ember; delete saved.every; delete saved.musicOut; delete saved.lineOut; delete saved.sfxOut; }
   (function fill(a, b) {
     for (const k of Object.keys(a)) {
       if (!b || !(k in b)) continue;
@@ -249,9 +258,33 @@ function load() {
       else if (x && typeof x === 'object') fill(x, y);
       else if (x === null || typeof y === typeof x) a[k] = y;
     }
-  })(out, saved);
+  })(out, saved());
   return out;
 }
+// the settings Matt's phone may change (portal.projection5000.com, 12 Dec 2026: "make a lot of different settings on the
+// website"), by path in cfg: [min, max, step] as the panel's faders have them, { of: choices }, 'bool' or 'hex'.
+// portal/worker.js keeps the same list, and tools/portal-check.mjs checks the two agree
+const LEVEL = [0, 1, 0.01], PLACE = [-0.5, 0.5, 0.005], SIDE = { of: ['L', 'R', 'B'] };
+const SPEC = {
+  master: LEVEL, ember: [0, 0.5, 0.01], chase: LEVEL, speed: [1, 8, 0.1], ring: LEVEL, boo: 'bool',
+  ...Object.fromEntries(DEFAULTS.color.opti.map((_, i) => ['color.opti.' + i, 'hex'])),
+  ...Object.fromEntries(DEFAULTS.color.ring.map((_, i) => ['color.ring.' + i, 'hex'])),
+  auto: 'bool', every: [1, 10, 1], ...Object.fromEntries(AUDIO.moments.map(([id]) => ['moments.' + id, 'bool'])), leadIns: 'bool',
+  calls: 'bool', callEvery: [15, 180, 5],
+  music: LEVEL, line: LEVEL, sfx: LEVEL, tick: LEVEL, hum: LEVEL, duck: LEVEL, musicOut: SIDE, lineOut: SIDE, sfxOut: SIDE,
+  'pic.size': [0.3, 1.5, 0.01], 'pic.x': PLACE, 'pic.y': PLACE, 'pic.mirror': 'bool', 'pic.turn': { of: [0, 90, 180, 270] },
+};
+// a value from the phone checked against its rule: a number on its step within its range, one of its choices, true or
+// false, or a colour; anything else is undefined (portal/worker.js has the same function)
+function clean(rule, v) {
+  if (rule === 'bool') return typeof v === 'boolean' ? v : undefined;
+  if (rule === 'hex') return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined;
+  if (rule.of) return rule.of.includes(v) ? v : undefined;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+  const [lo, hi, step] = rule;
+  return Math.min(hi, Math.max(lo, +(lo + Math.round((v - lo) / step) * step).toFixed(4)));
+}
+const at = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 let cfg = load();
 const get = (path) => path.split('.').reduce((o, k) => o[k], cfg);
 function set(path, v) {
@@ -755,8 +788,8 @@ function projector() {
     try { mo.src.stop(ac.currentTime + 0.4); } catch { /* already over */ }
   }
   function auto() {
-    const ids = AUDIO.moments.map(([id]) => id).filter((id) => bufs[id]), fresh = ids.filter((id) => id !== lastMo);
-    if (!ids.length) return;
+    const ids = AUDIO.moments.map(([id]) => id).filter((id) => bufs[id] && cfg.moments[id] !== false), fresh = ids.filter((id) => id !== lastMo);
+    if (!ids.length) { nextAuto = now() + 30; return; } // none loaded yet, or the phone turned them all off: his calls go on
     const id = (fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))];
     if (!(cfg.leadIns && plan(id, 'auto'))) { if (!inGap()) return; fire(id); } // without its lead-in, as the pulse reaches the portal
     lastMo = id;
@@ -963,13 +996,54 @@ function projector() {
   let update = false;
   navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadWorker && !started) location.reload(); else if (KIOSK && started) update = true; });
   if (KIOSK) setInterval(() => navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}), 60e3); // a new build reaches the Pi within a minute or so (Matt, 12 Dec: "when the tc show it updated, automaticly send it to the pi")
-  // portal.projection5000.com picks the show the Pi plays, from anyone's phone (Matt, 11 Dec: "no password gate so
-  // someone can change it from their phone"): the live kiosk asks every 3 s, saying what it plays, and switches
-  if (KIOSK && location.hostname === 'otp-corridor.mattbrownthewebsite.com') setInterval(() => {
-    const here = NBC ? 'nbc' : 'timecrow';
-    fetch(`https://portal.projection5000.com/state?on=${here}`, { cache: 'no-store' }).then((r) => r.json())
-      .then(({ show }) => { if ((show === 'nbc' || show === 'timecrow') && show !== here) location.replace(show === 'nbc' ? '/nbc/?kiosk' : '/show/?kiosk'); })
-      .catch(() => {});
+  // portal.projection5000.com, from anyone's phone (Matt, 11 Dec: "no password gate so someone can change it from their
+  // phone"), picks the show the Pi plays and (12 Dec) changes its settings. The live kiosk tells it every 3 s what it
+  // plays, its build, its settings and the last change it took, and gets back the show to play and the changes made
+  // there, each with its revision: it takes the ones newer than the last it took, known settings only, each checked
+  // against SPEC; a reset there puts every setting but the picture back to DEFAULTS. Checks point a kiosk on this PC at
+  // a portal of their own with ?portal=<origin>; the live site always asks the real one
+  const TOOK = 'otp-portal'; // localStorage: the revision of the last change taken
+  const PORTAL = location.hostname === 'otp-corridor.mattbrownthewebsite.com' ? 'https://portal.projection5000.com' : new URLSearchParams(location.search).get('portal');
+  function phone({ rev, reset, changes }) {
+    let took = Number(localStorage.getItem(TOOK)) || 0;
+    if (!Number.isInteger(rev) || rev === took) return;
+    if (rev < took) took = 0; // the portal started over
+    // written into the save itself, not cfg: a key the save never held (par.modes, say) keeps following DEFAULTS
+    const next = saved(), up = (ks) => ks.reduce((x, k) => x?.[k], next);
+    if (reset > took) for (const path of Object.keys(SPEC)) { // the save forgets them, so they follow DEFAULTS again
+      if (path.startsWith('pic.')) continue;
+      let ks = path.split('.');
+      if (Array.isArray(up(ks.slice(0, -1)))) ks = ks.slice(0, -1); // a colour list goes whole
+      const o = up(ks.slice(0, -1));
+      if (o && typeof o === 'object') delete o[ks.at(-1)];
+    }
+    for (const [path, c] of Object.entries(changes ?? {})) {
+      const v = Object.hasOwn(SPEC, path) && Array.isArray(c) && c[1] > took ? clean(SPEC[path], c[0]) : undefined;
+      if (v === undefined) continue;
+      const ks = path.split('.'), last = ks.pop();
+      ks.reduce((x, k, i) => { // a parent the save lacks, or a list of another length, comes from cfg
+        const want = at(cfg, ks.slice(0, i + 1).join('.'));
+        if (!x[k] || typeof x[k] !== 'object' || (Array.isArray(want) && x[k].length !== want.length)) x[k] = clone(want);
+        return x[k];
+      }, next)[last] = v;
+    }
+    localStorage.setItem(STORE, JSON.stringify(next));
+    localStorage.setItem(TOOK, String(rev));
+    reload();
+  }
+  let asking = false; // one question at a time, so an old answer never lands after a newer one
+  if (KIOSK && PORTAL) setInterval(() => {
+    if (asking) return;
+    asking = true;
+    const here = NBC ? 'nbc' : 'timecrow', mine = Object.fromEntries(Object.keys(SPEC).map((path) => [path, at(cfg, path)]));
+    fetch(`${PORTAL}/state?on=${here}`, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(2500), body: JSON.stringify({ build: BUILD, rev: Number(localStorage.getItem(TOOK)) || 0, cfg: mine }) })
+      .then((r) => r.json())
+      .then((s) => {
+        try { phone(s); } catch { /* a bad answer: the show runs on as it is */ }
+        if ((s.show === 'nbc' || s.show === 'timecrow') && s.show !== here) location.replace((s.show === 'nbc' ? '/nbc/' : '/show/') + location.search);
+      })
+      .catch(() => {})
+      .finally(() => { asking = false; });
   }, 3000);
   addEventListener('keydown', (e) => {
     if (!matKey(e)) return;
@@ -1134,7 +1208,7 @@ function panel() {
       fader('lead', 'LIGHT SYNC', -0.2, 0.2, 0.01, ms)));
   $('#tracks').append(pick('track', [['all', 'ALL'], ...AUDIO.tracks]));
   $('#f-pic').append(fader('pic.size', 'SIZE', 0.3, 1.5, 0.01), fader('pic.x', 'LEFT RIGHT', -0.5, 0.5, 0.005), fader('pic.y', 'UP DOWN', -0.5, 0.5, 0.005),
-    labelled('MIRROR', pick('pic.mirror', [[false, 'OFF'], [true, 'ON']])), labelled('TURN', pick('pic.turn', [[0, '0'], [90, '90'], [270, '270']])));
+    labelled('MIRROR', pick('pic.mirror', [[false, 'OFF'], [true, 'ON']])), labelled('TURN', pick('pic.turn', [[0, '0'], [90, '90'], [180, '180'], [270, '270']])));
 
   // ---------------------------------------------------------------- setup: the box, modes and addresses
   const connect = h('button', { type: 'button', className: 'btn primary', textContent: 'CONNECT DMX BOX' });
