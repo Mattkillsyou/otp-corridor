@@ -77,7 +77,10 @@ if (cmd === 'install') {
   sh('sudo systemctl reboot', { ok: true });
 } else if (cmd === 'url' || cmd === 'audio') {
   // the next Chromium start reads it: kiosk.sh starts Chromium again a few seconds after it closes
-  if (cmd === 'url') args[0] = { nbc: `${SITE}/nbc/?kiosk`, timecrow: `${SITE}/show/?kiosk` }[args[0]] || args[0];
+  const name = args[0];
+  if (cmd === 'url') args[0] = { nbc: `${SITE}/nbc/?kiosk`, timecrow: `${SITE}/show/?kiosk` }[name] || name;
+  // the portal decides what the Pi's page plays, so a named show is set there too, or the page would switch back
+  if (cmd === 'url' && args[0] !== name) await fetch(`https://portal.projection5000.com/state?show=${name}`, { method: 'POST' }).catch(() => {});
   sh(`echo ${q(args[0])} > ~/otp/${cmd}`);
   if (cmd === 'url') sh(`pkill -o -f -- '--user-data-dir=.*otp/chromium'`, { ok: true });
   else sh('sudo systemctl reboot', { ok: true });

@@ -1,0 +1,14 @@
+# portal.projection5000.com: the button page that picks the show the tunnel's Raspberry Pi plays (Matt, 11 Dec 2026:
+# "no password gate so someone can change it from their phone")
+name = "otp-portal"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+routes = [{ pattern = "portal.projection5000.com", custom_domain = true }]
+
+[[durable_objects.bindings]]
+name = "STATE"
+class_name = "State"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["State"]

@@ -295,7 +295,7 @@ function projector() {
   const idle = $('#idle'), take = $('#take'), say = $('#say'), music = new Audio();
   const show = { look: 'show', test: null, raw: null };
   const now = () => performance.now() / 1000;
-  let started = false, busy = false, held = false, busySince = 0, readyAt = 0, count = 0, dip = 0, mOut = 0, cycle = 0, lastTick = -1, view = [], ringLvl = 0;
+  let started = false, busy = false, held = false, busySince = 0, readyAt = 0, count = 0, dip = 0, mOut = 0, filmFade = 100, cycle = 0, lastTick = -1, view = [], ringLvl = 0;
   let ln = null, pend = null, talk = 0, idleT = 0, nextCall = Infinity, lastCall = ''; // his lines: the one playing, the one waiting
 
   // ---------------------------------------------------------------- the look, 40 times a second
@@ -895,6 +895,14 @@ function projector() {
   let update = false;
   navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadWorker && !started) location.reload(); else if (KIOSK && started) update = true; });
   if (KIOSK) setInterval(() => navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}), 5 * 60e3);
+  // portal.projection5000.com picks the show the Pi plays, from anyone's phone (Matt, 11 Dec: "no password gate so
+  // someone can change it from their phone"): the live kiosk asks every 3 s, saying what it plays, and switches
+  if (KIOSK && location.hostname === 'otp-corridor.mattbrownthewebsite.com') setInterval(() => {
+    const here = NBC ? 'nbc' : 'timecrow';
+    fetch(`https://portal.projection5000.com/state?on=${here}`, { cache: 'no-store' }).then((r) => r.json())
+      .then(({ show }) => { if ((show === 'nbc' || show === 'timecrow') && show !== here) location.replace(show === 'nbc' ? '/nbc/?kiosk' : '/show/?kiosk'); })
+      .catch(() => {});
+  }, 3000);
   addEventListener('keydown', (e) => {
     if (!matKey(e)) return;
     if (!started) start(true).then(welcome);
@@ -958,6 +966,9 @@ function projector() {
     // "the music should fade out and then back in after the effect")
     // (and from the start of his lead-in to it)
     mOut = (mo && !mo.back) || ln?.moment ? Math.min(1, mOut + dt / 0.6) : Math.max(0, mOut - dt / 2);
+    // the NBC show's doorway film fades off with the music under a moment and comes back with it (Matt, 11 Dec:
+    // "background should fade off when the effects come in for the nbc show")
+    if (NBC && filmFade !== (filmFade = Math.round(100 * (1 - mOut)))) idle.style.opacity = filmFade / 100;
     render(dt);
     pump();
     setGains();

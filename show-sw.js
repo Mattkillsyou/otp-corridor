@@ -13,6 +13,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || req.headers.has('range')) return;
   if (req.mode === 'navigate') return e.respondWith(fresh(req));
+  if (url.hostname === 'portal.projection5000.com') return; // the portal's answer must never come from a cache
   if (url.origin !== location.origin || FILES.includes(url.pathname)) e.respondWith(stored(req));
 });
 
